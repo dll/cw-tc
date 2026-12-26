@@ -75,14 +75,32 @@ python tools/_make_overview.py --add 03-CPP
 2. **全量同步慢**：`asset` 逐文件 `INSERT`（本次 6 万行、约 25 分钟）。生产同步要预留窗口，
    或把 asset 写入包进单事务/批量提交。
 
-## 五、生产库还差一步
+## 五、生产库（已完成，2026-12-26 18:28）
 
-生产机（`129.211.223.113`，`/opt/aoc`）上的库是 **PostgreSQL**，
-内容根在服务器上没有这份课程目录，需先把 `AI化教学创新03-CPP` 同步到服务器内容根，再：
+生产是**腾讯云 CVM `129.211.223.113`**（`ubuntu`，`/opt/cw-tc`，PostgreSQL 15 容器 `cwtc-staging-pg`，`127.0.0.1:5433/cw_tc`），
+内容根 `/opt/cw-tc/shared/content`。已执行：
 
-```bash
-cd /opt/cw-tc/packages/server        # 以实际部署路径为准
-./sync --driver postgres --dsn "$CWTC_DB_DSN" --source /path/to/AI化教学创新
-```
+| 步骤 | 结果 |
+|---|---|
+| 打包（排除 `video/_work`、`audio_tts`、`*.exe/.o/.a/.dll`） | 389 个文件 / 929 MiB（原始 3.0 GB，中间产物 2.0 GB 未上传） |
+| 上传解包 | `/opt/cw-tc/shared/content/AI化教学创新03-CPP`，930 M，16 个 mp4 |
+| 总览 | 服务器版 `课程总览.json` 备份为 `.bak-20261226`，并入 `03-CPP`（9 → 10 条） |
+| 库备份 | `/opt/cw-tc/backups/cw_tc-20261226-pre-cpp.dump`（2.2 M，`pg_dump -Fc`） |
+| 同步工具 | 交叉编译 linux/amd64 → `/opt/cw-tc/shared/bin/cwtc-sync` |
+| 同步 | `同步完成：上游课程 9 门，讲次 130 讲，题目 1529 题。`（原 8 门/115 讲/1306 题） |
 
-未执行前，线上课程列表里**不会**出现 03-CPP（本次只做到「内容侧 + 仓库」这一层）。
+**线上实测**（`127.0.0.1:8071`）：
+
+- `GET /api/v1/courses` 里出现 `03-CPP`：`name=C++ 插件框架演进之旅`、`lecture_count=15`、`line=main`、`price_cents=5000`；
+- `GET /api/v1/courses/03-CPP/lectures` 返回 15 讲（`01 你好世界` … `15 综合篇`）；
+- 库内：讲次 15、题目 223、资源 204（code 114 / markdown 58 / slide 16 / video 16）。
+
+**仍是空的三个展示字段**（上游同步不写，需后台或改库）：
+
+| 字段 | 现状 | 影响 |
+|---|---|---|
+| `major_id` / `major_name` | `null` | 列表里按专业分组时可能落到"未分专业" |
+| `free_preview_lectures` | `0` | 没有任何试听讲 |
+| `intro` | `null` | 课程详情没有简介 |
+
+> 复现命令（以后补课照这个走）：打包 → 解包到 `shared/content` → `--add` 更新总览 → `cwtc-sync --driver postgres --dsn "$CWTC_DB_DSN" --source /opt/cw-tc/shared/content`。
