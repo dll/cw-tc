@@ -31,6 +31,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
   bool _failed = false;
   bool _retrying = false;
   bool _muted = true;
+  bool _autoplayPending = false;
   bool _controlsVisible = true;
   double _speed = 1.0;
   String _errorDetail = '';
@@ -61,6 +62,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
       _ready = false;
       _failed = false;
       _muted = !playWithSound;
+      _autoplayPending = !playWithSound;
       _errorDetail = '';
       _playHint = null;
       _retrying = forceRefresh;
@@ -128,12 +130,14 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
     if (!mounted) return;
     // Web 插件将 play() 的 DOMException 写入事件流，Future 本身可能不抛错。
     final controller = _controller;
-    if (_ready && _muted && controller != null && controller.value.hasError) {
-      _hideTimer?.cancel();
-      setState(() {
-        _playHint = '浏览器已拦截自动播放，点击播放即可有声播放';
-        _controlsVisible = true;
-      });
+    if (_ready && _autoplayPending && controller != null &&
+        controller.value.isPlaying && controller.value.position > Duration.zero) {
+      // isPlaying 可在浏览器真正起播前置位；进度前进后才结束起播阶段。
+      _autoplayPending = false;
+    }
+    if (_ready && _autoplayPending && _muted && controller != null &&
+        controller.value.hasError) {
+      unawaited(_showAutoplayFailure(controller));
       return;
     }
     setState(() {});
@@ -148,7 +152,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
       await controller.setVolume(0);
       await controller.play();
       if (!mounted || _controller != controller) return;
-      if (controller.value.hasError) {
+      if (controller.value.hasError && !controller.value.isPlaying) {
         await _showAutoplayFailure(controller);
         return;
       }
@@ -172,6 +176,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
     if (!mounted || _controller != controller) return;
     _hideTimer?.cancel();
     setState(() {
+      _autoplayPending = false;
       _playHint = '浏览器已拦截自动播放，点击播放即可有声播放';
       _controlsVisible = true;
     });
@@ -186,6 +191,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
           forceRefresh: widget.urlLoader != null, playWithSound: true);
       return;
     }
+    _autoplayPending = false;
     setState(() => _playHint = null);
     try {
       await controller.setVolume(1);
