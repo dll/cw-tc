@@ -5,9 +5,8 @@ import 'package:video_player/video_player.dart';
 
 /// 视频播放页：播放资源清单下发的 COS 预签名直链（自认证 URL，无需带会话头）。
 ///
-/// 默认**有声播放**。浏览器若拦截带声音的自动播放，会停在首帧并提示用户点击播放；
-/// 用户点击后以音量 1 播放（不再强制静音）。控件条浮动显示，播放中 3 秒后自动隐藏，
-/// 点击画面可再次唤出。
+/// 默认静音自动播放，点击画面或控件可开声；若自动播放仍被拦截，
+/// 停在首帧并提示点击播放。控件条浮动显示，播放中 3 秒后自动隐藏。
 ///
 /// [urlLoader] 在初始化/播放失败时可重取最新媒体地址（签名过期或直链失效后重试）。
 class VideoPlayerPage extends StatefulWidget {
@@ -31,7 +30,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
   bool _ready = false;
   bool _failed = false;
   bool _retrying = false;
-  bool _muted = false;
+  bool _muted = true;
   bool _controlsVisible = true;
   double _speed = 1.0;
   String _errorDetail = '';
@@ -60,6 +59,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
     setState(() {
       _ready = false;
       _failed = false;
+      _muted = true;
       _errorDetail = '';
       _playHint = null;
       _retrying = forceRefresh;
@@ -85,6 +85,8 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
     _controller = controller;
     controller.addListener(_onControllerChanged);
     try {
+      // 插件初始化事件会应用控制器默认音量，须在初始化前先置静音。
+      await controller.setVolume(0);
       await controller.initialize();
       if (!mounted || _controller != controller) {
         await controller.dispose();
@@ -126,15 +128,21 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
     final controller = _c;
     if (controller == null) return;
     try {
-      await controller.setVolume(_muted ? 0 : 1);
+      await controller.setVolume(0);
       await controller.play();
       if (!mounted) return;
       setState(() => _playHint = null);
       _showControls();
     } catch (_) {
       if (!mounted) return;
+      // play() 抛错时控制器可能已将 isPlaying 置 true，恢复首帧状态。
+      try {
+        await controller.pause();
+      } catch (_) {
+        // 即使暂停失败也保留手动重试入口。
+      }
+      if (!mounted || _controller != controller) return;
       setState(() {
-        // 浏览器拦截带声音的自动播放：保留声音设置，等待用户点击。
         _playHint = '浏览器已拦截自动播放，点击播放即可有声播放';
         _controlsVisible = true;
       });
@@ -147,7 +155,9 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
     if (controller == null) return;
     setState(() => _playHint = null);
     try {
-      await controller.setVolume(_muted ? 0 : 1);
+      await controller.setVolume(1);
+      if (!mounted || _controller != controller) return;
+      setState(() => _muted = false);
       await controller.play();
       _showControls();
     } catch (e) {
@@ -163,6 +173,14 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
   void _togglePlay() {
     final controller = _c;
     if (controller == null) return;
+    if (_muted) {
+      if (controller.value.isPlaying) {
+        unawaited(_toggleMute());
+      } else {
+        unawaited(_playFromUser());
+      }
+      return;
+    }
     if (controller.value.isPlaying) {
       controller.pause();
       _showControls();
@@ -182,6 +200,14 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
   }
 
   void _toggleControls() {
+    if (_muted) {
+      if (_c?.value.isPlaying ?? false) {
+        unawaited(_toggleMute());
+      } else {
+        unawaited(_playFromUser());
+      }
+      return;
+    }
     if (_controlsVisible) {
       _hideTimer?.cancel();
       setState(() => _controlsVisible = false);
