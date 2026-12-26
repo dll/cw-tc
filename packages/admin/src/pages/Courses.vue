@@ -1,9 +1,14 @@
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { ref, onMounted, computed } from 'vue'
 import { ElMessage, ElMessageBox, type UploadFile } from 'element-plus'
 import { UploadFilled } from '@element-plus/icons-vue'
 import {
   listAdminCourses,
+  getRole,
+  uploadAdminCover,
+  removeAdminCover,
+  reviewAdminCover,
+  previewAdminCoverReview,
   reviewCourse,
   publishCourse,
   unpublishCourse,
@@ -31,6 +36,70 @@ import {
 } from '@/api/client'
 
 const rows = ref<AdminCourse[]>([])
+const coverPending = ref<{ code: string; id: number } | null>(null)
+const canReviewCover = computed(() => ['admin_super', 'admin_ops'].includes(getRole()))
+const pendingCode = ref('')
+const pendingID = ref<number | null>(null)
+function selectCoverReview() {
+  const code = pendingCode.value.trim()
+  if (!/^[-A-Za-z0-9_]{2,32}$/.test(code) || !Number.isSafeInteger(pendingID.value) || Number(pendingID.value) < 1) {
+    ElMessage.warning('请输入有效的课程码和候审编号')
+    return
+  }
+  coverPending.value = { code, id: Number(pendingID.value) }
+}
+const coverFile = ref<File | null>(null)
+const coverTarget = ref<AdminCourse | null>(null)
+const coverVisible = ref(false)
+const coverReason = ref('')
+async function openCoverReview() {
+  const pending = coverPending.value
+  if (!pending) return
+  try {
+    const blob = await previewAdminCoverReview(pending.code, pending.id)
+    const imageUrl = URL.createObjectURL(blob)
+    await ElMessageBox.alert(`<img src="${imageUrl}" alt="候审封面" style="max-width: 100%; max-height: 420px" />`, '候审图片', { dangerouslyUseHTMLString: true })
+    URL.revokeObjectURL(imageUrl)
+  } catch (e) { ElMessage.error(e instanceof Error ? e.message : '候审图片读取失败') }
+}
+function openCover(row: AdminCourse) {
+  coverTarget.value = row
+  coverFile.value = null
+  coverReason.value = ''
+  coverVisible.value = true
+}
+async function changeCover(remove: boolean) {
+  const row = coverTarget.value
+  if (!row || !coverReason.value.trim() || (!remove && !coverFile.value)) {
+    ElMessage.warning('请填写事由并选择封面文件')
+    return
+  }
+  try {
+    const result = remove
+      ? await removeAdminCover(row.course_code, coverReason.value.trim())
+      : await uploadAdminCover(row.course_code, coverFile.value!, coverReason.value.trim())
+    coverVisible.value = false
+    if (result.review_id != null) {
+      coverPending.value = { code: row.course_code, id: result.review_id }
+      ElMessage.info('已提交候审，请由另一位管理员复核营销素材')
+    } else {
+      ElMessage.success(result.changed ? '封面已更新' : '封面无需更改')
+    }
+    await load()
+  } catch (e) { ElMessage.error(e instanceof Error ? e.message : '封面操作失败') }
+}
+async function decideCover(verdict: 'approved' | 'rejected') {
+  const pending = coverPending.value
+  if (!pending) return
+  try {
+    const { value } = await ElMessageBox.prompt('请核对禁词、侵权、虚假宣传与肖像授权，填写复核结论事由', '封面营销素材复核', { inputValidator: (v) => v.trim().length > 0 || '事由必填' })
+    await ElMessageBox.confirm(`确认${verdict === 'approved' ? '通过' : '驳回'}该封面？`, '二次确认')
+    await reviewAdminCover(pending.code, pending.id, verdict, value.trim())
+    coverPending.value = null
+    ElMessage.success('复核已记录')
+    await load()
+  } catch (e) { if (e instanceof Error && e.message !== 'cancel') ElMessage.error(e.message) }
+}
 const selected = ref<AdminCourse[]>([])
 const tableRef = ref()
 const loading = ref(false)
@@ -556,6 +625,9 @@ async function submitReview() {
     >
       <el-table-column type="selection" width="50" />
       <el-table-column prop="course_code" label="课程码" width="120" />
+      <el-table-column label="封面" width="100">
+        <template #default="{ row }"><img v-if="row.cover_url" :src="row.cover_url" alt="课程封面" style="width: 72px; height: 48px; object-fit: cover" /><span v-else>暂无封面</span></template>
+      </el-table-column>
       <el-table-column label="课程" min-width="220">
         <template #default="{ row }">
           <div>{{ row.name }}</div>
@@ -597,6 +669,7 @@ async function submitReview() {
       <el-table-column label="操作" width="490">
         <template #default="{ row }">
             <el-button v-if="row.status === 'submitted'" size="small" type="primary" @click="openReview(row)">审核</el-button>
+            <el-button v-if="row.status !== 'submitted'" size="small" @click="openCover(row)">封面</el-button>
             <el-button v-if="row.status === 'submitted'" size="small" @click="openReviewDetail(row)">审核详情</el-button>
             <el-button size="small" @click="checkup(row)">体检</el-button>
           <el-button
@@ -620,6 +693,24 @@ async function submitReview() {
         </template>
       </el-table-column>
     </el-table>
+
+    <div style="margin: 12px 0">
+      <el-input v-model="pendingCode" placeholder="待复核课程码" style="width: 180px" />
+      <el-input-number v-model="pendingID" :min="1" placeholder="候审编号" />
+      <el-button @click="selectCoverReview">选择待审封面</el-button>
+    </div>
+    <div v-if="coverPending" style="margin: 12px 0">
+      候审封面：{{ coverPending.code }}（{{ coverPending.id }}）；请另一位管理员登录复核。
+      <el-button v-if="canReviewCover" size="small" @click="openCoverReview">查看候审图片</el-button>
+      <el-button v-if="canReviewCover" size="small" @click="decideCover('approved')">复核通过</el-button>
+      <el-button v-if="canReviewCover" size="small" @click="decideCover('rejected')">复核驳回</el-button>
+    </div>
+    <el-dialog v-model="coverVisible" title="课程封面" width="450px">
+      <p>仅 JPEG、PNG 或 WebP；不超过 5 MiB。已发布及待发布课程须另一管理员复核后生效。</p>
+      <input type="file" accept="image/jpeg,image/png,image/webp" @change="coverFile = ($event.target as HTMLInputElement).files?.[0] ?? null" />
+      <el-input v-model="coverReason" placeholder="操作事由（必填）" />
+      <template #footer><el-button @click="coverVisible = false">取消</el-button><el-button type="danger" @click="changeCover(true)">清除</el-button><el-button type="primary" @click="changeCover(false)">上传/替换</el-button></template>
+    </el-dialog>
 
     <el-dialog v-model="reviewVisible" title="六维审核" width="560px">
       <el-form label-position="top">

@@ -5,11 +5,13 @@ go 1.26.0
 toolchain go1.26.10
 
 require (
+	github.com/HugoSmits86/nativewebp v1.3.0
 	github.com/alicebob/miniredis/v2 v2.33.0
 	github.com/gin-gonic/gin v1.12.0
 	github.com/lib/pq v1.12.3
 	github.com/redis/go-redis/v9 v9.7.3
 	github.com/tencentyun/cos-go-sdk-v5 v0.7.75
+	golang.org/x/image v0.36.0
 	modernc.org/sqlite v1.60.1
 )
 

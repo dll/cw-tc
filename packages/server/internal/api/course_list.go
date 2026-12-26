@@ -1,6 +1,7 @@
 package api
 
 import (
+	"database/sql"
 	"net/http"
 	"strconv"
 	"strings"
@@ -40,7 +41,7 @@ func (s *Server) listPublicCourses(c *gin.Context) {
 		return
 	}
 
-	where := []string{"c.status = 'published'"}
+	where := []string{"c.status = 'published'", "c.deleted_at IS NULL"}
 	args := make([]any, 0, 4)
 
 	if majorStr := strings.TrimSpace(c.Query("major_id")); majorStr != "" {
@@ -97,7 +98,7 @@ func (s *Server) listPublicCourses(c *gin.Context) {
 	listArgs := append(append([]any{}, args...), pageSize, (page-1)*pageSize)
 	limitIdx := strconv.Itoa(len(listArgs) - 1)
 	offsetIdx := strconv.Itoa(len(listArgs))
-	query := `SELECT c.course_code, c.name, c.intro, c.price_cents, c.original_price_cents, c.major_id, m.name, c.line, c.lecture_count, c.free_preview_lectures` +
+	query := `SELECT c.course_code, c.name, c.intro, c.price_cents, c.original_price_cents, c.major_id, m.name, c.line, c.lecture_count, c.free_preview_lectures, c.cover_key` +
 		` FROM course c LEFT JOIN major m ON m.id = c.major_id` + clause +
 		` ORDER BY ` + orderBy + ` LIMIT $` + limitIdx + ` OFFSET $` + offsetIdx
 
@@ -116,8 +117,9 @@ func (s *Server) listPublicCourses(c *gin.Context) {
 		var original *int64
 		var majorID *int64
 		var majorName *string
+		var coverKey sql.NullString
 		var lectureCount, freePreview int
-		if err := rows.Scan(&code, &name, &intro, &price, &original, &majorID, &majorName, &line, &lectureCount, &freePreview); err != nil {
+		if err := rows.Scan(&code, &name, &intro, &price, &original, &majorID, &majorName, &line, &lectureCount, &freePreview, &coverKey); err != nil {
 			c.JSON(http.StatusServiceUnavailable, envelope{Code: 10902, Msg: "课程数据不可用"})
 			return
 		}
@@ -132,6 +134,7 @@ func (s *Server) listPublicCourses(c *gin.Context) {
 			"line":                  line,
 			"lecture_count":         lectureCount,
 			"free_preview_lectures": freePreview,
+			"cover_url":             s.coverURL(code, "published", coverKey, false),
 		})
 	}
 	if err := rows.Err(); err != nil {

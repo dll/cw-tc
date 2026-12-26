@@ -3,6 +3,7 @@ class Course {
   const Course({
     required this.courseCode,
     required this.name,
+    this.coverUrl,
     this.intro,
     required this.priceCents,
     this.originalPriceCents,
@@ -15,6 +16,7 @@ class Course {
 
   final String courseCode;
   final String name;
+  final String? coverUrl;
   final String? intro;
   final int priceCents;
   final int? originalPriceCents;
@@ -28,6 +30,7 @@ class Course {
     return Course(
       courseCode: json['course_code'] as String,
       name: json['name'] as String,
+      coverUrl: json['cover_url'] as String?,
       intro: json['intro'] as String?,
       priceCents: (json['price_cents'] as num?)?.toInt() ?? 0,
       originalPriceCents: (json['original_price_cents'] as num?)?.toInt(),
@@ -35,7 +38,8 @@ class Course {
       majorName: json['major_name'] as String?,
       line: json['line'] as String?,
       lectureCount: (json['lecture_count'] as num?)?.toInt() ?? 0,
-      freePreviewLectures: (json['free_preview_lectures'] as num?)?.toInt() ?? 0,
+      freePreviewLectures:
+          (json['free_preview_lectures'] as num?)?.toInt() ?? 0,
     );
   }
 
@@ -61,7 +65,8 @@ class Course {
   /// 讲次与试学信息，用于选课时快速判断（无讲次时返回 null）。
   String? get lectureSummary {
     if (lectureCount <= 0) return null;
-    final preview = freePreviewLectures > 0 ? ' · 可试学 $freePreviewLectures 讲' : '';
+    final preview =
+        freePreviewLectures > 0 ? ' · 可试学 $freePreviewLectures 讲' : '';
     return '共 $lectureCount 讲$preview';
   }
 }

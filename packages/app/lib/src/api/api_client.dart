@@ -77,6 +77,26 @@ class ApiClient {
 
   Dio get raw => _dio;
 
+  /// 封面使用已有会话客户端按字节读取，不把凭据放进 URL，也不复用长效图片缓存。
+  Future<List<int>> loadCover(String url) async {
+    final origin = Uri.parse(_baseUrl);
+    final target = Uri.parse(url);
+    if (target.userInfo.isNotEmpty ||
+        target.hasQuery ||
+        target.hasFragment ||
+        target.scheme != origin.scheme ||
+        target.host != origin.host ||
+        target.port != origin.port ||
+        !RegExp(r'^/api/v1/(courses/[A-Za-z0-9_-]{2,32}/cover|course-covers/[A-Za-z0-9_-]{2,32}/preview)$')
+            .hasMatch(target.path)) {
+      throw ArgumentError('封面地址不属于当前站点');
+    }
+    final response = await _dio.get<List<int>>(url,
+        options:
+            Options(responseType: ResponseType.bytes, followRedirects: false));
+    return response.data ?? <int>[];
+  }
+
   /// 健康检查（`GET /api/v1/health`）。
   Future<Map<String, dynamic>> health() async {
     final res = await _dio.get<Map<String, dynamic>>('/api/v1/health');

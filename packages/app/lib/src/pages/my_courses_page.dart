@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import '../api/api_client.dart';
 import '../models/my_course.dart';
+import '../widgets/course_cover.dart';
 
 /// 我的课程（PRD §7.13 L-1）：全部 / 学习中 / 已完成 / 未解锁，按最近学习排序。
 class MyCoursesPage extends StatefulWidget {
@@ -136,8 +137,7 @@ class _MyCoursesPageState extends State<MyCoursesPage> {
                               DropdownMenuItem<int>(
                                   value: m.key, child: Text(m.value)),
                           ],
-                          onChanged: (value) =>
-                              setState(() => _major = value),
+                          onChanged: (value) => setState(() => _major = value),
                         ),
                       ),
                     Expanded(
@@ -150,24 +150,31 @@ class _MyCoursesPageState extends State<MyCoursesPage> {
                               ? <Widget>[
                                   const Padding(
                                     padding: EdgeInsets.all(40),
-                                    child:
-                                        Center(child: Text('暂无符合条件的课程')),
+                                    child: Center(child: Text('暂无符合条件的课程')),
                                   ),
                                 ]
                               : <Widget>[
-                                  for (final unlocked in <bool>[true, false]) ...[
+                                  for (final unlocked in <bool>[
+                                    true,
+                                    false
+                                  ]) ...[
                                     if (filtered
                                         .any((c) => c.unlocked == unlocked))
                                       Padding(
-                                        padding:
-                                            const EdgeInsets.symmetric(
-                                                vertical: 8),
-                                        child: Text(unlocked ? '已解锁课程' : '未解锁课程'),
+                                        padding: const EdgeInsets.symmetric(
+                                            vertical: 8),
+                                        child:
+                                            Text(unlocked ? '已解锁课程' : '未解锁课程'),
                                       ),
-                                    for (final c in filtered.where(
-                                        (c) => c.unlocked == unlocked))
+                                    for (final c in filtered
+                                        .where((c) => c.unlocked == unlocked))
                                       Card(
                                         child: ListTile(
+                                          leading: CourseCover(
+                                              url: c.coverUrl,
+                                              api: _api,
+                                              width: 48,
+                                              height: 48),
                                           title: Text(c.name),
                                           subtitle: Column(
                                             crossAxisAlignment:

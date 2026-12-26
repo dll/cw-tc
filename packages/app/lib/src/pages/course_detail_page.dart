@@ -6,6 +6,7 @@ import '../api/api_client.dart';
 import '../models/course.dart';
 import '../models/course_comment.dart';
 import '../models/lecture.dart';
+import '../widgets/course_cover.dart';
 import 'lecture_discussion_page.dart';
 
 /// 课程详情（PRD v2 §7.2 B-2）：基本信息 + 讲次列表。
@@ -53,8 +54,8 @@ class _CourseDetailPageState extends State<CourseDetailPage> {
     } catch (_) {
       if (!mounted) return;
       setState(() => _favorited = !next);
-      ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('收藏操作失败，请稍后重试')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('收藏操作失败，请稍后重试')));
     }
   }
 
@@ -81,25 +82,36 @@ class _CourseDetailPageState extends State<CourseDetailPage> {
       final qrCode = await _api.alipayPrecreate(orderNo);
       if (qrCode.isEmpty) throw Exception('支付宝二维码获取失败');
       if (!mounted) return;
-      await showDialog<void>(context: context, builder: (dialogContext) {
-        return AlertDialog(
-          title: const Text('支付宝扫码支付'),
-          content: Column(mainAxisSize: MainAxisSize.min, children: <Widget>[
-            QrImageView(data: qrCode, size: 240),
-            const SizedBox(height: 8),
-            const Text('请使用支付宝扫码付款。付款后点击“我已支付”查询订单。'),
-          ]),
-          actions: <Widget>[
-            TextButton(onPressed: () => Navigator.of(dialogContext).pop(), child: const Text('稍后支付')),
-            FilledButton(onPressed: () async {
-              final status = await _api.orderStatus(orderNo);
-              if (!dialogContext.mounted) return;
-              if (status == 'paid') { Navigator.of(dialogContext).pop(); return; }
-              ScaffoldMessenger.of(dialogContext).showSnackBar(const SnackBar(content: Text('尚未收到支付确认，请稍后再查')));
-            }, child: const Text('我已支付')),
-          ],
-        );
-      });
+      await showDialog<void>(
+          context: context,
+          builder: (dialogContext) {
+            return AlertDialog(
+              title: const Text('支付宝扫码支付'),
+              content:
+                  Column(mainAxisSize: MainAxisSize.min, children: <Widget>[
+                QrImageView(data: qrCode, size: 240),
+                const SizedBox(height: 8),
+                const Text('请使用支付宝扫码付款。付款后点击“我已支付”查询订单。'),
+              ]),
+              actions: <Widget>[
+                TextButton(
+                    onPressed: () => Navigator.of(dialogContext).pop(),
+                    child: const Text('稍后支付')),
+                FilledButton(
+                    onPressed: () async {
+                      final status = await _api.orderStatus(orderNo);
+                      if (!dialogContext.mounted) return;
+                      if (status == 'paid') {
+                        Navigator.of(dialogContext).pop();
+                        return;
+                      }
+                      ScaffoldMessenger.of(dialogContext).showSnackBar(
+                          const SnackBar(content: Text('尚未收到支付确认，请稍后再查')));
+                    },
+                    child: const Text('我已支付')),
+              ],
+            );
+          });
       final status = await _api.orderStatus(orderNo);
       if (status != 'paid') return;
       if (!mounted) return;
@@ -129,7 +141,10 @@ class _CourseDetailPageState extends State<CourseDetailPage> {
         }
         final page = snap.data ??
             const CourseCommentPage(
-                items: <CourseComment>[], count: 0, average: null, threshold: 10);
+                items: <CourseComment>[],
+                count: 0,
+                average: null,
+                threshold: 10);
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
@@ -170,7 +185,8 @@ class _CourseDetailPageState extends State<CourseDetailPage> {
                             style: theme.textTheme.bodySmall
                                 ?.copyWith(color: Colors.orange.shade800)),
                         const Spacer(),
-                        Text('已学 ${item.completedLectures}/${item.totalLectures} 讲',
+                        Text(
+                            '已学 ${item.completedLectures}/${item.totalLectures} 讲',
                             style: theme.textTheme.bodySmall),
                       ],
                     ),
@@ -274,6 +290,12 @@ class _CourseDetailPageState extends State<CourseDetailPage> {
           return ListView(
             padding: const EdgeInsets.all(16),
             children: <Widget>[
+              CourseCover(
+                  url: course.coverUrl,
+                  api: _api,
+                  width: double.infinity,
+                  height: 180),
+              const SizedBox(height: 12),
               Text(course.name, style: theme.textTheme.headlineSmall),
               if (course.intro != null && course.intro!.isNotEmpty) ...<Widget>[
                 const SizedBox(height: 8),

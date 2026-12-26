@@ -14,6 +14,9 @@ import (
 type myCourse struct {
 	Code            string `json:"course_code"`
 	Name            string `json:"name"`
+	CoverURL        any    `json:"cover_url"`
+	coverKey        sql.NullString
+	courseStatus    string
 	MajorID         any    `json:"major_id"`
 	MajorName       any    `json:"major_name"`
 	Unlocked        bool   `json:"unlocked"`
@@ -25,7 +28,7 @@ type myCourse struct {
 	LastLearnedAt   any    `json:"last_learned_at"`
 }
 
-const myCourseProjection = `SELECT co.id, co.course_code, co.name, co.major_id, m.name, co.price_cents, co.status,
+const myCourseProjection = `SELECT co.id, co.course_code, co.name, co.major_id, m.name, co.price_cents, co.status, co.cover_key,
        COUNT(DISTINCT l.id),
        COUNT(DISTINCT CASE WHEN lp.completed_at IS NOT NULL THEN l.id END),
        (SELECT l2.no FROM lecture_progress p2 JOIN lecture l2 ON l2.id = p2.lecture_id
@@ -63,6 +66,9 @@ ORDER BY CASE WHEN MAX(lp.last_studied_at) IS NULL THEN 1 ELSE 0 END,
 			c.JSON(http.StatusServiceUnavailable, envelope{Code: 10902, Msg: "课程查询失败"})
 			return
 		}
+		if item.courseStatus == "published" || item.Unlocked {
+			item.CoverURL = s.coverURL(item.Code, item.courseStatus, item.coverKey, item.Unlocked)
+		}
 		items = append(items, item)
 	}
 	if err := rows.Err(); err != nil {
@@ -82,11 +88,12 @@ func scanMyCourse(scanner interface{ Scan(...any) error }) (myCourse, error) {
 	var lastNo sql.NullInt64
 	var lastAt sql.NullString
 	var entitled bool
-	if err := scanner.Scan(&id, &item.Code, &item.Name, &majorID, &majorName, &price, &courseStatus,
+	if err := scanner.Scan(&id, &item.Code, &item.Name, &majorID, &majorName, &price, &courseStatus, &item.coverKey,
 		&item.LectureCount, &item.LearnedLectures, &lastNo, &lastAt, &entitled); err != nil {
 		return myCourse{}, err
 	}
 	item.MajorID = nullableInt(majorID)
+	item.courseStatus = courseStatus
 	item.MajorName = nullableString(majorName)
 	item.Unlocked = entitled || (price == 0 && courseStatus == "published")
 	item.Status = "locked"

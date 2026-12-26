@@ -1,9 +1,31 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { listTeacherCourses, createTeacherCourse, updateTeacherCourse, deleteTeacherCourse, submitCourse, listPublicMajors, createContentRequest, listMyContentRequests, getTeacherCourseContent, addTeacherLecture, uploadTeacherAsset, deleteTeacherAsset, type AdminCourse, type ContentRequestItem, type MajorItem, type TeacherCourseContent } from '@/api/client'
+import { listTeacherCourses, createTeacherCourse, updateTeacherCourse, deleteTeacherCourse, submitCourse, listPublicMajors, createContentRequest, listMyContentRequests, getTeacherCourseContent, addTeacherLecture, uploadTeacherAsset, deleteTeacherAsset, uploadTeacherCover, removeTeacherCover, type AdminCourse, type ContentRequestItem, type MajorItem, type TeacherCourseContent } from '@/api/client'
 
 const rows = ref<AdminCourse[]>([])
+const coverTarget = ref<AdminCourse | null>(null)
+const coverFile = ref<File | null>(null)
+const coverVisible = ref(false)
+function openCover(row: AdminCourse) {
+  coverTarget.value = row
+  coverFile.value = null
+  coverVisible.value = true
+}
+async function changeCover(remove: boolean) {
+  const target = coverTarget.value
+  if (!target || (!remove && !coverFile.value)) {
+    ElMessage.warning('请选择封面文件')
+    return
+  }
+  try {
+    if (remove) await removeTeacherCover(target.course_code)
+    else await uploadTeacherCover(target.course_code, coverFile.value!)
+    coverVisible.value = false
+    await load()
+    ElMessage.success('封面已更新')
+  } catch (e) { ElMessage.error(e instanceof Error ? e.message : '封面操作失败') }
+}
 const loading = ref(false)
 const majors = ref<MajorItem[]>([])
 
@@ -234,6 +256,9 @@ async function openMyRequests() {
     </template>
     <el-table v-loading="loading" :data="rows" stripe>
       <el-table-column prop="course_code" label="课程码" width="200" />
+      <el-table-column label="封面" width="100">
+        <template #default="{ row }"><img v-if="row.cover_url && row.status === 'published'" :src="row.cover_url" alt="课程封面" style="width:72px;height:48px;object-fit:cover" /><span v-else>{{ row.cover_url ? '预览需登录' : '暂无封面' }}</span></template>
+      </el-table-column>
       <el-table-column prop="name" label="课程名" />
       <el-table-column label="状态" width="100">
         <template #default="{ row }">{{ statusLabel[row.status] ?? row.status }}</template>
@@ -241,6 +266,7 @@ async function openMyRequests() {
       <el-table-column label="操作" width="420">
         <template #default="{ row }">
           <el-button size="small" type="success" plain @click="openContent(row)">内容</el-button>
+          <el-button v-if="row.source === 'platform' && ['proposed', 'building', 'rejected'].includes(row.status)" size="small" @click="openCover(row)">封面</el-button>
           <el-button v-if="row.status === 'proposed' || row.status === 'rejected'" size="small" @click="openEdit(row)">
             编辑
           </el-button>
@@ -256,6 +282,12 @@ async function openMyRequests() {
         </template>
       </el-table-column>
     </el-table>
+
+    <el-dialog v-model="coverVisible" title="课程封面" width="450px">
+      <p>仅 JPEG、PNG 或 WebP；不超过 5 MiB。</p>
+      <input type="file" accept="image/jpeg,image/png,image/webp" @change="coverFile = ($event.target as HTMLInputElement).files?.[0] ?? null" />
+      <template #footer><el-button @click="coverVisible = false">取消</el-button><el-button type="danger" @click="changeCover(true)">清除</el-button><el-button type="primary" @click="changeCover(false)">上传/替换</el-button></template>
+    </el-dialog>
 
     <el-dialog v-model="dialogVisible" title="新建课程（platform 事实源）" width="480px">
       <el-form label-position="top">

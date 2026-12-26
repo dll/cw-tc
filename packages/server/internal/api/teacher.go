@@ -15,7 +15,7 @@ import (
 func (s *Server) teacherCourses(c *gin.Context) {
 	st := c.MustGet(staffContextKey).(staff.Staff)
 	rows, err := s.dbConn.QueryContext(c.Request.Context(),
-		`SELECT course_code, name, line, status, price_cents, major_id, created_at, intro FROM course WHERE teacher_id = $1 AND deleted_at IS NULL ORDER BY id DESC`, st.ID)
+		`SELECT course_code, name, source, line, status, price_cents, major_id, created_at, intro, cover_key FROM course WHERE teacher_id = $1 AND source='platform' AND deleted_at IS NULL ORDER BY id DESC`, st.ID)
 	if err != nil {
 		c.JSON(http.StatusServiceUnavailable, envelope{Code: 10902, Msg: "服务不可用"})
 		return
@@ -23,17 +23,19 @@ func (s *Server) teacherCourses(c *gin.Context) {
 	defer rows.Close()
 	items := make([]gin.H, 0)
 	for rows.Next() {
-		var code, name, line, status, createdAt string
+		var code, name, source, line, status, createdAt string
 		var priceCents int64
 		var majorID *int64
 		var intro *string
-		if err := rows.Scan(&code, &name, &line, &status, &priceCents, &majorID, &createdAt, &intro); err != nil {
+		var coverKey sql.NullString
+		if err := rows.Scan(&code, &name, &source, &line, &status, &priceCents, &majorID, &createdAt, &intro, &coverKey); err != nil {
 			c.JSON(http.StatusServiceUnavailable, envelope{Code: 10902, Msg: "服务不可用"})
 			return
 		}
 		items = append(items, gin.H{
-			"course_code": code, "name": name, "line": line, "status": status,
+			"course_code": code, "name": name, "source": source, "line": line, "status": status,
 			"price_cents": priceCents, "major_id": majorID, "created_at": createdAt, "intro": intro,
+			"cover_url": s.coverURL(code, status, coverKey, true),
 		})
 	}
 	if err := rows.Err(); err != nil {

@@ -310,6 +310,7 @@ export async function disableStaff(id: number): Promise<void> {
 // —— 课程管理 ——
 export interface AdminCourse {
   course_code: string
+  cover_url: string | null
   source: string
   name: string
   intro: string | null
@@ -349,6 +350,36 @@ export async function listAdminCourses(
   params: { status?: string; source?: string; q?: string } = {},
 ): Promise<AdminCourseList> {
   return unwrap<AdminCourseList>(http.get('/admin/courses', { params }))
+}
+export interface CoverChange {
+  course_code: string
+  cover_url: string | null
+  changed: boolean
+  review_id: number | null
+}
+export async function uploadAdminCover(code: string, file: File, reason: string): Promise<CoverChange> {
+  const body = new FormData()
+  body.append('file', file)
+  body.append('reason', reason)
+  return unwrap<CoverChange>(http.put(`/admin/courses/${encodeURIComponent(code)}/cover`, body))
+}
+export async function removeAdminCover(code: string, reason: string): Promise<CoverChange> {
+  return unwrap<CoverChange>(http.delete(`/admin/courses/${encodeURIComponent(code)}/cover`, { data: { reason } }))
+}
+export async function reviewAdminCover(code: string, id: number, verdict: 'approved' | 'rejected', reason: string): Promise<CoverChange> {
+  return unwrap<CoverChange>(http.post(`/admin/courses/${encodeURIComponent(code)}/cover/reviews/${id}`, { verdict, reason, confirm: true }))
+}
+export async function previewAdminCoverReview(code: string, id: number): Promise<Blob> {
+  const response = await http.get(`/admin/courses/${encodeURIComponent(code)}/cover/reviews/${id}/preview`, { responseType: 'blob' })
+  return response.data as Blob
+}
+export async function uploadTeacherCover(code: string, file: File): Promise<CoverChange> {
+  const body = new FormData()
+  body.append('file', file)
+  return unwrap<CoverChange>(http.put(`/teacher/courses/${encodeURIComponent(code)}/cover`, body))
+}
+export async function removeTeacherCover(code: string): Promise<CoverChange> {
+  return unwrap<CoverChange>(http.delete(`/teacher/courses/${encodeURIComponent(code)}/cover`))
 }
 export async function reviewCourse(code: string, input: Record<string, unknown>): Promise<void> {
   await unwrap<unknown>(http.post(`/admin/courses/${code}/review`, input))
@@ -514,6 +545,7 @@ export interface AuditItem {
   action: string
   target_type: string
   target_id: string
+
   created_at: string
 }
 export async function listAudit(action?: string): Promise<AuditItem[]> {

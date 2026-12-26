@@ -73,7 +73,9 @@ const (
 	EnvRedisDB       = "CWTC_REDIS_DB"
 
 	// 资源文件根目录（签名下载服务从此目录按 storage_key 取文件）
-	EnvContentDir = "CWTC_CONTENT_DIR"
+	EnvContentDir      = "CWTC_CONTENT_DIR"
+	EnvCoverDir        = "CWTC_COVER_DIR"
+	EnvCoverPublicBase = "CWTC_COVER_PUBLIC_BASE"
 
 	// 对象存储 COS（视频/音频资源；未配置 = 该功能 fail-closed，走文件服务）
 	EnvCosSecretID  = "CWTC_COS_SECRET_ID"
@@ -169,7 +171,9 @@ type Config struct {
 	RedisDB       int
 
 	// 资源文件根目录（签名下载服务从此目录取文件）
-	ContentDir string
+	ContentDir      string
+	CoverDir        string
+	CoverPublicBase string
 
 	// 对象存储 COS
 	CosSecretID  string
@@ -242,7 +246,9 @@ func LoadFrom(get Getenv) (*Config, error) {
 		RedisPassword: strings.TrimSpace(get(EnvRedisPassword)),
 		RedisDB:       intDefault(get(EnvRedisDB), 0),
 
-		ContentDir: strings.TrimSpace(get(EnvContentDir)),
+		ContentDir:      strings.TrimSpace(get(EnvContentDir)),
+		CoverDir:        strings.TrimSpace(get(EnvCoverDir)),
+		CoverPublicBase: strings.TrimSpace(get(EnvCoverPublicBase)),
 
 		CosSecretID:  strings.TrimSpace(get(EnvCosSecretID)),
 		CosSecretKey: strings.TrimSpace(get(EnvCosSecretKey)),

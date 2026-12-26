@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import '../api/api_client.dart';
 import '../models/course.dart';
 import '../models/major.dart';
+import '../widgets/course_cover.dart';
 
 /// 课程广场（PRD v2 §7.2 B-1）。
 ///
@@ -176,11 +177,29 @@ class _CourseSquarePageState extends State<CourseSquarePage> {
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
             child: Row(children: <Widget>[
-              ChoiceChip(label: const Text('全部'), selected: _line.isEmpty, onSelected: (_) { setState(() => _line = ''); _load(reset: true); }),
+              ChoiceChip(
+                  label: const Text('全部'),
+                  selected: _line.isEmpty,
+                  onSelected: (_) {
+                    setState(() => _line = '');
+                    _load(reset: true);
+                  }),
               const SizedBox(width: 8),
-              ChoiceChip(label: const Text('主线'), selected: _line == 'main', onSelected: (_) { setState(() => _line = 'main'); _load(reset: true); }),
+              ChoiceChip(
+                  label: const Text('主线'),
+                  selected: _line == 'main',
+                  onSelected: (_) {
+                    setState(() => _line = 'main');
+                    _load(reset: true);
+                  }),
               const SizedBox(width: 8),
-              ChoiceChip(label: const Text('辅线'), selected: _line == 'aux', onSelected: (_) { setState(() => _line = 'aux'); _load(reset: true); }),
+              ChoiceChip(
+                  label: const Text('辅线'),
+                  selected: _line == 'aux',
+                  onSelected: (_) {
+                    setState(() => _line = 'aux');
+                    _load(reset: true);
+                  }),
               const Spacer(),
               DropdownButton<String>(
                 value: _sort.isEmpty ? null : _sort,
@@ -191,7 +210,10 @@ class _CourseSquarePageState extends State<CourseSquarePage> {
                   DropdownMenuItem(value: 'price_desc', child: Text('价格高')),
                   DropdownMenuItem(value: 'popular', child: Text('热门')),
                 ],
-                onChanged: (v) { setState(() => _sort = v ?? ''); _load(reset: true); },
+                onChanged: (v) {
+                  setState(() => _sort = v ?? '');
+                  _load(reset: true);
+                },
               ),
             ]),
           ),
@@ -212,7 +234,8 @@ class _CourseSquarePageState extends State<CourseSquarePage> {
       return const Center(child: CircularProgressIndicator());
     }
     if (_failed) {
-      return _ErrorState(onRetry: () => _load(reset: true), message: '课程列表加载失败');
+      return _ErrorState(
+          onRetry: () => _load(reset: true), message: '课程列表加载失败');
     }
     if (_courses.isEmpty) {
       return _EmptyState(
@@ -232,6 +255,7 @@ class _CourseSquarePageState extends State<CourseSquarePage> {
         final course = _courses[index];
         return _CourseCard(
           course: course,
+          api: _api,
           freeGranted: _freeGranted(course.courseCode),
         );
       },
@@ -308,9 +332,11 @@ class _MajorFilterBar extends StatelessWidget {
 }
 
 class _CourseCard extends StatelessWidget {
-  const _CourseCard({required this.course, this.freeGranted = false});
+  const _CourseCard(
+      {required this.course, required this.api, this.freeGranted = false});
 
   final Course course;
+  final ApiClient api;
   final bool freeGranted;
 
   @override
@@ -327,6 +353,8 @@ class _CourseCard extends StatelessWidget {
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
+              CourseCover(url: course.coverUrl, api: api),
+              const SizedBox(width: 12),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -340,7 +368,8 @@ class _CourseCard extends StatelessWidget {
                             ?.copyWith(color: theme.colorScheme.primary),
                       ),
                     ],
-                    if (course.intro != null && course.intro!.isNotEmpty) ...<Widget>[
+                    if (course.intro != null &&
+                        course.intro!.isNotEmpty) ...<Widget>[
                       const SizedBox(height: 4),
                       Text(
                         course.intro!,
@@ -460,4 +489,3 @@ class _ErrorState extends StatelessWidget {
     );
   }
 }
-
