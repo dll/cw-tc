@@ -15,6 +15,7 @@ class _FakeVideoPlatform extends VideoPlayerPlatform {
   final streams = <int, StreamController<VideoEvent>>{};
   int nextId = 1;
   bool failPlay = false;
+  bool rejectPlayViaEvent = false;
   bool failInitialize = false;
 
   @override
@@ -58,6 +59,11 @@ class _FakeVideoPlatform extends VideoPlayerPlatform {
   Future<void> play(int playerId) async {
     calls.add('play');
     if (failPlay) throw Exception('自动播放被拦截');
+    if (rejectPlayViaEvent) {
+      // Web 插件将 DOMException 放入事件流，play() Future 仍正常结束。
+      streams[playerId]!.addError(
+          PlatformException(code: 'VideoError', message: '自动播放被拦截'));
+    }
   }
 
   @override
@@ -143,6 +149,36 @@ void main() {
     await tester.tap(find.byIcon(Icons.play_circle_fill).first);
     await tester.pump();
     expect(platform.calls, containsAllInOrder(['volume:1.0', 'play']));
+    expect(find.text('音量'), findsOneWidget);
+    expect(find.text('浏览器已拦截自动播放，点击播放即可有声播放'), findsNothing);
+  });
+
+  testWidgets('Web 播放事件流报错但 play 正常返回时显示手动播放提示', (tester) async {
+    platform.rejectPlayViaEvent = true;
+    await open(tester);
+    expect(platform.calls, containsAllInOrder(['volume:0.0', 'play']));
+    expect(find.text('浏览器已拦截自动播放，点击播放即可有声播放'), findsOneWidget);
+    expect(find.byIcon(Icons.play_circle_fill), findsWidgets);
+    expect(find.text('静音'), findsOneWidget);
+
+    await tester.pump(const Duration(seconds: 4));
+    expect(find.text('静音'), findsOneWidget);
+    expect(find.text('浏览器已拦截自动播放，点击播放即可有声播放'), findsOneWidget);
+
+    platform.rejectPlayViaEvent = false;
+    await tester.tap(find.byIcon(Icons.play_circle_fill).first);
+    // 等待旧控制器释放及新控制器初始化完成。
+    for (var i = 0;
+        i < 30 && platform.calls.where((call) => call == 'play').length < 2;
+        i++) {
+      await tester.pump(const Duration(milliseconds: 10));
+    }
+    await tester.pump(const Duration(milliseconds: 10));
+    expect(platform.sources, [
+      'https://example.com/old.mp4',
+      'https://example.com/old.mp4',
+    ]);
+    expect(platform.calls, containsAllInOrder(['play', 'volume:1.0', 'play']));
     expect(find.text('音量'), findsOneWidget);
     expect(find.text('浏览器已拦截自动播放，点击播放即可有声播放'), findsNothing);
   });

@@ -54,12 +54,13 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
     unawaited(_initController(_currentUrl));
   }
 
-  Future<void> _initController(String url, {bool forceRefresh = false}) async {
+  Future<void> _initController(String url,
+      {bool forceRefresh = false, bool playWithSound = false}) async {
     if (!mounted) return;
     setState(() {
       _ready = false;
       _failed = false;
-      _muted = true;
+      _muted = !playWithSound;
       _errorDetail = '';
       _playHint = null;
       _retrying = forceRefresh;
@@ -85,20 +86,25 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
     _controller = controller;
     controller.addListener(_onControllerChanged);
     try {
-      // 插件初始化事件会应用控制器默认音量，须在初始化前先置静音。
-      await controller.setVolume(0);
+      // 插件初始化事件会应用控制器音量；自动起播前须先置静音。
+      await controller.setVolume(playWithSound ? 1 : 0);
       await controller.initialize();
       if (!mounted || _controller != controller) {
         await controller.dispose();
         return;
       }
-      await old?.dispose();
+      // 旧实例可能仍被上一帧的 VideoPlayer 持有，不能阻塞新实例起播。
+      unawaited(old?.dispose());
       setState(() {
         _ready = true;
         _failed = false;
         _retrying = false;
       });
-      await _startPlayback();
+      if (playWithSound) {
+        await _playFromUser();
+      } else {
+        await _startPlayback();
+      }
     } catch (e) {
       if (!mounted || _controller != controller) {
         await controller.dispose();
@@ -106,7 +112,8 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
       }
       await old?.dispose();
       if (!forceRefresh && widget.urlLoader != null) {
-        await _initController(target, forceRefresh: true);
+        await _initController(target,
+            forceRefresh: true, playWithSound: playWithSound);
         return;
       }
       setState(() {
@@ -119,6 +126,16 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
 
   void _onControllerChanged() {
     if (!mounted) return;
+    // Web 插件将 play() 的 DOMException 写入事件流，Future 本身可能不抛错。
+    final controller = _controller;
+    if (_ready && _muted && controller != null && controller.value.hasError) {
+      _hideTimer?.cancel();
+      setState(() {
+        _playHint = '浏览器已拦截自动播放，点击播放即可有声播放';
+        _controlsVisible = true;
+      });
+      return;
+    }
     setState(() {});
   }
 
@@ -130,29 +147,45 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
     try {
       await controller.setVolume(0);
       await controller.play();
-      if (!mounted) return;
+      if (!mounted || _controller != controller) return;
+      if (controller.value.hasError) {
+        await _showAutoplayFailure(controller);
+        return;
+      }
       setState(() => _playHint = null);
       _showControls();
     } catch (_) {
-      if (!mounted) return;
-      // play() 抛错时控制器可能已将 isPlaying 置 true，恢复首帧状态。
+      if (!mounted || _controller != controller) return;
+      await _showAutoplayFailure(controller);
+    }
+  }
+
+  Future<void> _showAutoplayFailure(VideoPlayerController controller) async {
+    // Future 抛错时可能已将 isPlaying 置 true；事件流报错时插件通常已置 false。
+    if (controller.value.isPlaying) {
       try {
         await controller.pause();
       } catch (_) {
         // 即使暂停失败也保留手动重试入口。
       }
-      if (!mounted || _controller != controller) return;
-      setState(() {
-        _playHint = '浏览器已拦截自动播放，点击播放即可有声播放';
-        _controlsVisible = true;
-      });
-      _hideTimer?.cancel();
     }
+    if (!mounted || _controller != controller) return;
+    _hideTimer?.cancel();
+    setState(() {
+      _playHint = '浏览器已拦截自动播放，点击播放即可有声播放';
+      _controlsVisible = true;
+    });
   }
 
   Future<void> _playFromUser() async {
     final controller = _c;
     if (controller == null) return;
+    // 事件流报错会将控制器置为未初始化；原实例无法再播放。
+    if (controller.value.hasError) {
+      await _initController(_currentUrl,
+          forceRefresh: widget.urlLoader != null, playWithSound: true);
+      return;
+    }
     setState(() => _playHint = null);
     try {
       await controller.setVolume(1);
