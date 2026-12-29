@@ -41,7 +41,7 @@ func (s *Server) adminCourses(c *gin.Context) {
 	query := `SELECT c.course_code, c.source, c.name, c.intro, c.line, c.lecture_count, c.status,
 	                 c.price_cents, c.teacher_id, c.created_at, c.updated_at, c.major_id, m.name,
 	                 c.free_preview_lectures, c.sort_weight, c.reviewed_at, c.reject_reason,
-	                 c.ai_enabled, c.kb_status, c.content_version, c.published_version,
+	                 c.ai_enabled, c.kb_status, c.content_version, c.published_version, c.cover_key,
 	                 COALESCE((SELECT cr.published_at FROM course_revision cr
 	                           WHERE cr.course_code=c.course_code AND cr.content_version=c.published_version
 	                           ORDER BY cr.revision_no DESC LIMIT 1), c.updated_at) AS published_at
@@ -55,7 +55,7 @@ func (s *Server) adminCourses(c *gin.Context) {
 	defer rows.Close()
 	items := make([]gin.H, 0)
 	for rows.Next() {
-		var code, source, name, line, status, createdAt, updatedAt, kbStatus, publishedAt string
+		var code, source, name, line, status, createdAt, updatedAt, kbStatus, publishedAt, coverKey string
 		var intro, majorName, reviewedAt, rejectReason sql.NullString
 		var priceCents int64
 		var teacherID, majorID, publishedVersion *int64
@@ -64,7 +64,7 @@ func (s *Server) adminCourses(c *gin.Context) {
 		if err := rows.Scan(&code, &source, &name, &intro, &line, &lectureCount, &status,
 			&priceCents, &teacherID, &createdAt, &updatedAt, &majorID, &majorName,
 			&freePreviewLectures, &sortWeight, &reviewedAt, &rejectReason, &aiEnabled, &kbStatus,
-			&contentVersion, &publishedVersion, &publishedAt); err != nil {
+			&contentVersion, &publishedVersion, &coverKey, &publishedAt); err != nil {
 			c.JSON(http.StatusServiceUnavailable, envelope{Code: 10902, Msg: "服务不可用"})
 			return
 		}
@@ -79,6 +79,7 @@ func (s *Server) adminCourses(c *gin.Context) {
 			"ai_enabled": aiEnabled, "kb_status": kbStatus,
 			"content_version": contentVersion, "published_version": publishedVersion,
 			"published_at": publishedAt, "has_unpublished_changes": hasUnpublishedChanges,
+			"cover_url": coverURL(code, coverKey),
 		})
 	}
 	if err := rows.Err(); err != nil {

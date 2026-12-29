@@ -21,6 +21,8 @@ import {
   listUsers,
   getAdminReviewDetail,
   getCourseCheckup,
+  uploadAdminCover,
+  deleteAdminCover,
   type AdminReviewDetail,
   type BulkCourseResult,
   type AdminCourse,
@@ -354,7 +356,6 @@ async function submitMajor() {
 const freeVisible = ref(false)
 const freeTarget = ref<AdminCourse | null>(null)
 const freeForm = ref(0)
-
 function openFree(row: AdminCourse) {
   freeTarget.value = row
   freeForm.value = row.free_preview_lectures ?? 0
@@ -371,6 +372,59 @@ async function submitFree() {
     load()
   } catch (e) {
     ElMessage.error(e instanceof Error ? e.message : '更新失败')
+  }
+}
+
+// —— 课程封面对话框（管理员可为任意课程上传/移除封面） ——
+const coverVisible = ref(false)
+const coverTarget = ref<AdminCourse | null>(null)
+const coverUploading = ref(false)
+// 破 5 分钟公开缓存用的版本戳：上传成功后自增，令 <img> 重新拉取。
+const coverStamp = ref(Date.now())
+
+function coverSrc(row: AdminCourse): string {
+  if (!row.cover_url) return ''
+  return `${row.cover_url}?v=${coverStamp.value}`
+}
+
+function openCover(row: AdminCourse) {
+  coverTarget.value = row
+  coverVisible.value = true
+}
+
+async function onCoverSelected(file: UploadFile) {
+  const target = coverTarget.value
+  const raw = file.raw
+  if (!target || !raw) return
+  if (raw.size > 5 * 1024 * 1024) {
+    ElMessage.error('封面不得超过 5MB')
+    return
+  }
+  coverUploading.value = true
+  try {
+    await uploadAdminCover(target.course_code, raw)
+    ElMessage.success('封面已更新')
+    coverStamp.value = Date.now()
+    coverVisible.value = false
+    load()
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : '封面上传失败')
+  } finally {
+    coverUploading.value = false
+  }
+}
+
+async function removeCover() {
+  const target = coverTarget.value
+  if (!target) return
+  try {
+    await deleteAdminCover(target.course_code)
+    ElMessage.success('封面已移除')
+    coverStamp.value = Date.now()
+    coverVisible.value = false
+    load()
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : '封面移除失败')
   }
 }
 
@@ -558,8 +612,19 @@ async function submitReview() {
       <el-table-column prop="course_code" label="课程码" width="120" />
       <el-table-column label="课程" min-width="220">
         <template #default="{ row }">
-          <div>{{ row.name }}</div>
-          <div v-if="row.intro" class="course-intro">{{ row.intro }}</div>
+          <div class="course-cell">
+            <img
+              v-if="row.cover_url"
+              :src="coverSrc(row)"
+              class="course-cover-thumb"
+              alt="封面"
+            />
+            <div v-else class="course-cover-empty">无封面</div>
+            <div class="course-cell-text">
+              <div>{{ row.name }}</div>
+              <div v-if="row.intro" class="course-intro">{{ row.intro }}</div>
+            </div>
+          </div>
         </template>
       </el-table-column>
       <el-table-column prop="source" label="来源" width="90" />
@@ -594,7 +659,7 @@ async function submitReview() {
       <el-table-column label="更新时间" width="180">
         <template #default="{ row }">{{ formatDateTime(row.updated_at || row.created_at) }}</template>
       </el-table-column>
-      <el-table-column label="操作" width="490">
+      <el-table-column label="操作" width="540">
         <template #default="{ row }">
             <el-button v-if="row.status === 'submitted'" size="small" type="primary" @click="openReview(row)">审核</el-button>
             <el-button v-if="row.status === 'submitted'" size="small" @click="openReviewDetail(row)">审核详情</el-button>
@@ -609,6 +674,7 @@ async function submitReview() {
           <el-button v-if="row.status === 'published'" size="small" @click="onPrice(row)">改价</el-button>
           <el-button size="small" @click="openMajor(row)">专业</el-button>
           <el-button size="small" @click="openFree(row)">免费讲次</el-button>
+          <el-button size="small" @click="openCover(row)">封面</el-button>
           <el-button size="small" type="info" plain @click="openQuality(row)">质量/AI</el-button>
           <el-button
             v-if="row.source === 'platform' && row.status !== 'published'"
@@ -670,6 +736,30 @@ async function submitReview() {
       <template #footer>
         <el-button @click="freeVisible = false">取消</el-button>
         <el-button type="primary" @click="submitFree">保存</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="coverVisible" :title="`课程封面 · ${coverTarget?.name ?? ''}`" width="520px">
+      <div class="cover-dialog">
+        <img v-if="coverTarget?.cover_url" :src="coverSrc(coverTarget)" class="cover-dialog-img" alt="封面预览" />
+        <div v-else class="cover-dialog-empty">该课程还没有封面，学生端课程广场与详情页将不显示封面图。</div>
+        <div class="cover-dialog-hint">
+          支持 JPG / PNG / WebP，单张不超过 5MB；建议 3:2 横图（如 1200×800）。上传后学生端立即可见。
+        </div>
+      </div>
+      <template #footer>
+        <el-upload
+          :show-file-list="false"
+          :auto-upload="false"
+          accept="image/jpeg,image/png,image/webp"
+          :on-change="onCoverSelected"
+        >
+          <el-button type="primary" :loading="coverUploading">
+            {{ coverTarget?.cover_url ? '更换封面' : '上传封面' }}
+          </el-button>
+        </el-upload>
+        <el-button v-if="coverTarget?.cover_url" type="danger" plain @click="removeCover">移除封面</el-button>
+        <el-button @click="coverVisible = false">关闭</el-button>
       </template>
     </el-dialog>
 
@@ -869,6 +959,58 @@ async function submitReview() {
   grid-template-columns: repeat(3, 1fr);
   gap: 6px;
   margin-top: 8px;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+.course-cell {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+}
+.course-cell-text {
+  flex: 1;
+  min-width: 0;
+}
+.course-cover-thumb {
+  width: 64px;
+  height: 44px;
+  object-fit: cover;
+  border-radius: 4px;
+  flex: none;
+  background: var(--el-fill-color-light);
+}
+.course-cover-empty {
+  width: 64px;
+  height: 44px;
+  flex: none;
+  border-radius: 4px;
+  border: 1px dashed var(--el-border-color);
+  color: var(--el-text-color-placeholder);
+  font-size: 11px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.cover-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.cover-dialog-img {
+  width: 100%;
+  max-height: 260px;
+  object-fit: cover;
+  border-radius: 8px;
+}
+.cover-dialog-empty {
+  padding: 24px 12px;
+  text-align: center;
+  color: var(--el-text-color-secondary);
+  border: 1px dashed var(--el-border-color);
+  border-radius: 8px;
+  font-size: 13px;
+}
+.cover-dialog-hint {
   font-size: 12px;
   color: var(--el-text-color-secondary);
 }

@@ -3,6 +3,7 @@ class Course {
   const Course({
     required this.courseCode,
     required this.name,
+    this.coverUrl = '',
     this.intro,
     required this.priceCents,
     this.originalPriceCents,
@@ -15,6 +16,9 @@ class Course {
 
   final String courseCode;
   final String name;
+
+  /// 课程封面相对地址（服务端 `/api/v1/courses/<code>/cover` 返回图片）；空串表示运营未设置封面。
+  final String coverUrl;
   final String? intro;
   final int priceCents;
   final int? originalPriceCents;
@@ -28,6 +32,7 @@ class Course {
     return Course(
       courseCode: json['course_code'] as String,
       name: json['name'] as String,
+      coverUrl: (json['cover_url'] as String?) ?? '',
       intro: json['intro'] as String?,
       priceCents: (json['price_cents'] as num?)?.toInt() ?? 0,
       originalPriceCents: (json['original_price_cents'] as num?)?.toInt(),

@@ -232,6 +232,7 @@ class _CourseSquarePageState extends State<CourseSquarePage> {
         final course = _courses[index];
         return _CourseCard(
           course: course,
+          api: _api,
           freeGranted: _freeGranted(course.courseCode),
         );
       },
@@ -308,15 +309,29 @@ class _MajorFilterBar extends StatelessWidget {
 }
 
 class _CourseCard extends StatelessWidget {
-  const _CourseCard({required this.course, this.freeGranted = false});
+  const _CourseCard({required this.course, required this.api, this.freeGranted = false});
 
   final Course course;
+  final ApiClient api;
   final bool freeGranted;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final original = freeGranted ? null : course.originalPriceLabel;
+    // 封面由运营在管理端上传；未设置时整块留白，不用占位图伪造课程视觉。
+    final cover = course.coverUrl.isEmpty
+        ? null
+        : ClipRRect(
+            borderRadius: BorderRadius.circular(8),
+            child: Image.network(
+              api.mediaUrl(course.coverUrl),
+              width: 84,
+              height: 84,
+              fit: BoxFit.cover,
+              errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+            ),
+          );
     return Card(
       margin: EdgeInsets.zero,
       clipBehavior: Clip.antiAlias,
@@ -327,6 +342,7 @@ class _CourseCard extends StatelessWidget {
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
+              if (cover != null) ...<Widget>[cover, const SizedBox(width: 12)],
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,

@@ -332,6 +332,7 @@ export interface AdminCourse {
   published_version: number | null
   published_at: string
   has_unpublished_changes: boolean
+  cover_url: string
 }
 export interface CourseRevision {
   revision_no: number
@@ -951,6 +952,34 @@ export async function uploadTeacherAsset(code: string, lectureNo: number, kind: 
 }
 export async function deleteTeacherAsset(code: string, lectureNo: number, assetId: number): Promise<void> {
   await unwrap<unknown>(http.delete(`/teacher/courses/${code}/lectures/${lectureNo}/assets/${assetId}`))
+}
+
+// ── 课程封面（管理员 / 教师共用的同一份资源，仅作用域不同） ──
+/** 教师上传自己授课课程的封面（jpg/png/webp，≤5MiB）。 */
+export async function uploadTeacherCover(code: string, file: File): Promise<void> {
+  const form = new FormData()
+  form.append('file', file)
+  await unwrap<unknown>(http.post(`/teacher/courses/${encodeURIComponent(code)}/cover`, form, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+    timeout: 120000,
+  }))
+}
+/** 教师移除课程封面（只清空 cover_key，原文件保留在内容目录）。 */
+export async function deleteTeacherCover(code: string): Promise<void> {
+  await unwrap<unknown>(http.delete(`/teacher/courses/${encodeURIComponent(code)}/cover`))
+}
+/** 管理员上传任意课程封面。 */
+export async function uploadAdminCover(code: string, file: File): Promise<void> {
+  const form = new FormData()
+  form.append('file', file)
+  await unwrap<unknown>(http.post(`/admin/courses/${encodeURIComponent(code)}/cover`, form, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+    timeout: 120000,
+  }))
+}
+/** 管理员移除任意课程封面。 */
+export async function deleteAdminCover(code: string): Promise<void> {
+  await unwrap<unknown>(http.delete(`/admin/courses/${encodeURIComponent(code)}/cover`))
 }
 
 // ── 教师：讨论与问答 ──

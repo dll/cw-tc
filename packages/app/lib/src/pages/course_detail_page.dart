@@ -274,6 +274,20 @@ class _CourseDetailPageState extends State<CourseDetailPage> {
           return ListView(
             padding: const EdgeInsets.all(16),
             children: <Widget>[
+              if (course.coverUrl.isNotEmpty) ...<Widget>[
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(12),
+                  child: Image.network(
+                    _api.mediaUrl(course.coverUrl),
+                    height: 180,
+                    width: double.infinity,
+                    fit: BoxFit.cover,
+                    // 封面加载失败不阻断页面：静默收起，正文照常展示。
+                    errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+                  ),
+                ),
+                const SizedBox(height: 16),
+              ],
               Text(course.name, style: theme.textTheme.headlineSmall),
               if (course.intro != null && course.intro!.isNotEmpty) ...<Widget>[
                 const SizedBox(height: 8),

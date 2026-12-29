@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
-import { listTeacherCourses, createTeacherCourse, updateTeacherCourse, deleteTeacherCourse, submitCourse, listPublicMajors, createContentRequest, listMyContentRequests, getTeacherCourseContent, addTeacherLecture, uploadTeacherAsset, deleteTeacherAsset, type AdminCourse, type ContentRequestItem, type MajorItem, type TeacherCourseContent } from '@/api/client'
+import { ElMessage, ElMessageBox, type UploadFile } from 'element-plus'
+import { listTeacherCourses, createTeacherCourse, updateTeacherCourse, deleteTeacherCourse, submitCourse, listPublicMajors, createContentRequest, listMyContentRequests, getTeacherCourseContent, addTeacherLecture, uploadTeacherAsset, deleteTeacherAsset, uploadTeacherCover, deleteTeacherCover, type AdminCourse, type ContentRequestItem, type MajorItem, type TeacherCourseContent } from '@/api/client'
 
 const rows = ref<AdminCourse[]>([])
 const loading = ref(false)
@@ -223,6 +223,58 @@ async function openMyRequests() {
     ElMessage.error(e instanceof Error ? e.message : '申请记录加载失败')
   }
 }
+
+// —— 课程封面（教师只能改自己授课课程） ——
+const coverVisible = ref(false)
+const coverTarget = ref<AdminCourse | null>(null)
+const coverUploading = ref(false)
+const coverStamp = ref(Date.now())
+
+function coverSrc(row: AdminCourse): string {
+  if (!row.cover_url) return ''
+  return `${row.cover_url}?v=${coverStamp.value}`
+}
+
+function openCover(row: AdminCourse) {
+  coverTarget.value = row
+  coverVisible.value = true
+}
+
+async function onCoverSelected(file: UploadFile) {
+  const target = coverTarget.value
+  const raw = file.raw
+  if (!target || !raw) return
+  if (raw.size > 5 * 1024 * 1024) {
+    ElMessage.error('封面不得超过 5MB')
+    return
+  }
+  coverUploading.value = true
+  try {
+    await uploadTeacherCover(target.course_code, raw)
+    ElMessage.success('封面已更新')
+    coverStamp.value = Date.now()
+    coverVisible.value = false
+    load()
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : '封面上传失败')
+  } finally {
+    coverUploading.value = false
+  }
+}
+
+async function removeCover() {
+  const target = coverTarget.value
+  if (!target) return
+  try {
+    await deleteTeacherCover(target.course_code)
+    ElMessage.success('封面已移除')
+    coverStamp.value = Date.now()
+    coverVisible.value = false
+    load()
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : '封面移除失败')
+  }
+}
 </script>
 
 <template>
@@ -234,13 +286,22 @@ async function openMyRequests() {
     </template>
     <el-table v-loading="loading" :data="rows" stripe>
       <el-table-column prop="course_code" label="课程码" width="200" />
-      <el-table-column prop="name" label="课程名" />
+      <el-table-column label="课程名">
+        <template #default="{ row }">
+          <div class="course-cell">
+            <img v-if="row.cover_url" :src="coverSrc(row)" class="course-cover-thumb" alt="封面" />
+            <div v-else class="course-cover-empty">无封面</div>
+            <span>{{ row.name }}</span>
+          </div>
+        </template>
+      </el-table-column>
       <el-table-column label="状态" width="100">
         <template #default="{ row }">{{ statusLabel[row.status] ?? row.status }}</template>
       </el-table-column>
-      <el-table-column label="操作" width="420">
+      <el-table-column label="操作" width="470">
         <template #default="{ row }">
           <el-button size="small" type="success" plain @click="openContent(row)">内容</el-button>
+          <el-button size="small" @click="openCover(row)">封面</el-button>
           <el-button v-if="row.status === 'proposed' || row.status === 'rejected'" size="small" @click="openEdit(row)">
             编辑
           </el-button>
@@ -256,6 +317,30 @@ async function openMyRequests() {
         </template>
       </el-table-column>
     </el-table>
+
+    <el-dialog v-model="coverVisible" :title="`课程封面 · ${coverTarget?.name ?? ''}`" width="520px">
+      <div class="cover-dialog">
+        <img v-if="coverTarget?.cover_url" :src="coverSrc(coverTarget)" class="cover-dialog-img" alt="封面预览" />
+        <div v-else class="cover-dialog-empty">该课程还没有封面，学生端课程广场与详情页将不显示封面图。</div>
+        <div class="cover-dialog-hint">
+          支持 JPG / PNG / WebP，单张不超过 5MB；建议 3:2 横图（如 1200×800）。上传后学生端立即可见。
+        </div>
+      </div>
+      <template #footer>
+        <el-upload
+          :show-file-list="false"
+          :auto-upload="false"
+          accept="image/jpeg,image/png,image/webp"
+          :on-change="onCoverSelected"
+        >
+          <el-button type="primary" :loading="coverUploading">
+            {{ coverTarget?.cover_url ? '更换封面' : '上传封面' }}
+          </el-button>
+        </el-upload>
+        <el-button v-if="coverTarget?.cover_url" type="danger" plain @click="removeCover">移除封面</el-button>
+        <el-button @click="coverVisible = false">关闭</el-button>
+      </template>
+    </el-dialog>
 
     <el-dialog v-model="dialogVisible" title="新建课程（platform 事实源）" width="480px">
       <el-form label-position="top">
@@ -429,3 +514,54 @@ async function openMyRequests() {
     </el-drawer>
   </el-card>
 </template>
+
+<style scoped>
+.course-cell {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.course-cover-thumb {
+  width: 64px;
+  height: 44px;
+  object-fit: cover;
+  border-radius: 4px;
+  flex: none;
+  background: var(--el-fill-color-light);
+}
+.course-cover-empty {
+  width: 64px;
+  height: 44px;
+  flex: none;
+  border-radius: 4px;
+  border: 1px dashed var(--el-border-color);
+  color: var(--el-text-color-placeholder);
+  font-size: 11px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.cover-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.cover-dialog-img {
+  width: 100%;
+  max-height: 260px;
+  object-fit: cover;
+  border-radius: 8px;
+}
+.cover-dialog-empty {
+  padding: 24px 12px;
+  text-align: center;
+  color: var(--el-text-color-secondary);
+  border: 1px dashed var(--el-border-color);
+  border-radius: 8px;
+  font-size: 13px;
+}
+.cover-dialog-hint {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+</style>
