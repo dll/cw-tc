@@ -5,8 +5,8 @@
 
 | 项 | 内容 |
 |---|---|
-| 版本 | **v1.14**（v2.24：退款分两类 `normal` / `reward`，后者即「先买后退」的免费学习；v2.23：新增管理员授权免费学习三接口 `/admin/entitlements`；v2.16：测评可信度与断线续考 · 价格试算与优惠码 · 离线下载 · 运营位与风控 · 异常复核） |
-| 日期 | 2026-10-03 |
+| 版本 | **v1.15**（课程封面可空字段、六个 GET 白名单与专用写入/图片入口；既有 v1.14 契约保持） |
+| 日期 | 2026-12-26（课程封面增量） |
 | 基址 | 生产 `https://cw-tc.ccit-agent.cn/api/v1` · staging `https://staging.cw-tc.ccit-agent.cn/api/v1` |
 | 反向代理 | nginx 反代到 `127.0.0.1:8071`（**应用端口不对公网开放**） |
 | 数据格式 | JSON（`Content-Type: application/json; charset=utf-8`）；上传用 `multipart/form-data` |
@@ -31,7 +31,7 @@
 | `msg` | string | 面向人的说明（**中文，可直接展示给用户**；不得含敏感信息） |
 
 - **`code != 0` 时 HTTP 状态码仍是 200** —— 这是"业务失败"与"协议失败"的区分：
-  协议层错误（401/403/404/429/500）走 HTTP 状态码，业务层错误走 `code`。
+  协议层错误（401/403/404/429/500）走 HTTP 状态码，业务层错误走 `code`；课程封面专用协议错误（413/415/422/503 等）另见 §1.4/§2.2.1。
 - **例外**：`/verify` 验真页是 **HTML（Go 模板直出）**，不套信封（保 SEO）；
   其 JSON 版本 `/api/v1/verify/{certNo}` 套信封。
 
@@ -72,6 +72,8 @@
 | `10600–10699` | **AI** | `10601` 额度用尽 · `10602` 知识库未就绪 · `10603` **测评进行中，AI 已关闭** · `10604` 内容审核拦截 |
 | `10700–10799` | **权限** | `10701` 未认证（对应 HTTP 401） · `10702` 无权限（对应 HTTP 403） |
 | `10900–10999` | **系统** | `10901` 内部错误 · `10902` 上游依赖不可用 · `10903` 限频（对应 HTTP 429） |
+
+课程封面专用细码（见 §2.2.1）：`10205` 封面状态冻结/并发版本冲突/营销复核未通过（HTTP 409）；`10206` 图片大小超限（413）；`10207` 格式或 MIME/签名不匹配（415）；`10208` 解码失败、尺寸越界或多帧（422）；`10904` 封面存储不可用（503）。未登录/越权用既有 `10701/10702`（401/403）；课程不存在或软删除用 `10201`（404）；文件缺失/必填事由缺失用 `10001`（400）。封面写接口按本节协议错误语义返回相应 HTTP 状态码和统一 JSON 信封，不用 `code != 0` 时 HTTP 200 的一般业务失败路径。`GET` 图片为二进制/空响应，不套 JSON 信封；错误可用统一 JSON 信封。
 
 - **约定**：`msg` 必须能直接展示；**技术细节只进日志**，不进 `msg`。
 - 新增错误码**只增不改**（避免前端文案错位）。
@@ -193,13 +195,38 @@
 | 方法 | 路径 | 鉴权 | 说明 |
 |---|---|---|---|
 | GET | `/majors` | 公开 | 专业字典（启用中，按 `sort`） |
-| GET | `/courses` | 公开 | 课程广场：`major_id` / `line`(main\|aux) / `q` / 分页；**只返回已上架** |
-| GET | `/courses/{code}` | 可选登录 | 详情（价格、三档证书、试学讲次、**我的权益状态**、`ai_level` AI 化等级 + `quality_badge` 质检通过标、**`stats` 六项状态数 + `data_as_of` 数据截至日期**） |
+| GET | `/courses` | 公开 | 课程广场：`major_id` / `line`(main\|aux) / `q` / 分页；**只返回已上架**；每项增加 `cover_url: string\|null` |
+| GET | `/courses/{code}` | 可选登录 | 详情（价格、三档证书、试学讲次、**我的权益状态**、`ai_level` AI 化等级 + `quality_badge` 质检通过标、**`stats` 六项状态数 + `data_as_of` 数据截至日期**）；增加 `cover_url: string\|null` |
 | GET | `/courses/{code}/comments` | 公开 | **课程评论列表**（**均分需满 10 条才返回**；昵称脱敏；分页） |
 | GET | `/courses/{code}/lectures` | 可选登录 | 讲次列表（未解锁时**只返回到试学讲次**） |
 | GET | `/courses/{code}/lectures/{no}` | 可选登录 | 讲详情 + 资源清单（**未解锁 → `10203`**） |
-| GET | `/me/courses` | 登录 | 我的课程（已解锁 / 未解锁） |
+| GET | `/me/courses` | 登录 | 我的课程（已解锁 / 未解锁）；每项增加 `cover_url: string\|null` |
 | PUT | `/me/courses/{code}/progress` | 登录 | 上报进度（讲级） |
+
+#### 2.2.1 课程封面增量契约（需求冻结：PM t_40fb84c5）
+
+六个 GET 白名单仅增加派生 `cover_url`：`/courses` 的 `data.items[]`、`/courses/{code}` 的 `data`、`/me/courses` 的 `data.items[]`、`/teacher/courses` 的 `data.items[]`、`/teacher/courses/{code}` 的 `data`、`/admin/courses` 的 `data.items[]`。键**显式存在**；未设置/清除后 JSON `null`，不传 `cover_key`。公开前两项仅已上架课程可访问；未上架课程不因封面增加公开探测入口。`/me/courses` 对未发布且未解锁的项返回 `null`；已解锁且有有效权益的学员、归属教师和管理员可拿到下述鉴权预览 URL。未上架课程不向匿名或无权益学员给图片。其余接口（讲次、运营位、公开站点汇总）不增加封面字段；不存在独立 `/admin/courses/{code}` GET。
+
+`cover_url` 为站内绝对 HTTPS URL（基于可信的服务端公开基址配置生成，不读任意 Host/X-Forwarded-Host），不含对象键、短效签名、内网地址或上传者 URL。已上架时为 `{public_base}/api/v1/courses/{code}/cover`；鉴权预览时为 `{public_base}/api/v1/course-covers/{code}/preview`。`public_base` 仅为域名根（不含 `/api/v1`）；生产/staging 分别按本文基址的域名根配置，缺失或非 HTTPS 则封面功能 fail-closed，不从请求头推断。`code` 为服务端已查得课程码，URL 路径编码。未设置封面一律 `null`。Web 使用同源 HttpOnly Cookie、Android 使用 Bearer（图片请求必须带 Authorization）；若客户端图片组件无法传 Header，须提供同源受控取图方式，禁止把 token 拼进 URL。不得把鉴权预览图片存进共享缓存。
+
+| 方法 | 路径 | 请求 | 成功响应 |
+|---|---|---|---|
+| GET | `/courses/{code}/cover` | 公开；只允许当前 `published` 且已批准封面 | `200` 图片原始字节，`Content-Type` 为实测的 `image/jpeg` / `image/png` / `image/webp`；无封面/未发布/软删除 `404` |
+| GET | `/course-covers/{code}/preview` | 需登录；本课归属教师、管理员或本课有效权益的已购学员 | `200` 图片原始字节；无封面或软删除 `404`；无权 `403`；无登录 `401` |
+| GET | `/admin/courses/{code}/cover/reviews/{reviewId}/preview` | ops/super；仅查看同课的待审图片，不允许未授权者访问 | `200` 候审图片字节；待审清除无图片返回 `404`；`Cache-Control: private, no-store` |
+| PUT | `/teacher/courses/{code}/cover` | 教师+归属且 `platform` 与 `proposed/building/rejected`；multipart：唯一 `file` | `200` 信封 `data={"course_code":string,"cover_url":string,"changed":true}`；预览 URL |
+| DELETE | `/teacher/courses/{code}/cover` | 同上；无 body | `200` 信封 `data={"course_code":string,"cover_url":null,"changed":boolean}`；重复清除 `changed=false` |
+| PUT | `/admin/courses/{code}/cover` | ops/super；multipart：`file`、`reason`；仅 `proposed/building/rejected` 可直接切换；`approved/published/unpublished` 提交候审图片，不立即切换 | `200`（无需复核态）：信封 `data={"course_code":string,"cover_url":string,"changed":true,"review_id":null}`；需复核态：`202` 信封 `data={"course_code":string,"cover_url":string\|null,"changed":false,"review_id":int}`，`cover_url` 仍为当前有效图 |
+| POST | `/admin/courses/{code}/cover/reviews/{reviewId}` | ops/super；JSON `{"verdict":"approved"\|"rejected","reason":string,"confirm":true}`；复核此前待审图片或待审清除 | `200` 信封 `data={"course_code":string,"cover_url":string\|null,"changed":boolean,"review_id":int}`；通过后才切换，拒绝保留旧图 |
+| DELETE | `/admin/courses/{code}/cover` | ops/super；JSON `{"reason":string}`，`proposed/building/rejected` 可直接清除，`approved/published/unpublished` 发起待审清除而非直接清除；`submitted` 禁止修改 | 无需复核态 `200` 信封 `data={"course_code":string,"cover_url":null,"changed":boolean,"review_id":null}`；需复核态 `202` 信封 `data={"course_code":string,"cover_url":string\|null,"changed":false,"review_id":int}` |
+
+上传/删除仅接受上述字段；不接受 `cover_key`、URL、任意路径或普通课程 PATCH 里的图片。文件白名单 JPEG（jpg/jpeg）、PNG、WebP；≤ 5 MiB，宽高各 1–4096，总像素 ≤ 16,777,216。扩展名、请求 MIME、文件签名与解码格式一致；拒绝空/损坏、动画/多帧、SVG/GIF/AVIF；重编码为静态图并清除 EXIF/元数据。对象键只由服务端生成，形如 `courses/{course_code}/covers/{random_id}.{jpg|png|webp}`；基于已查得冻结课程码且不可预测随机标识；既有键须与当前课程登记值和规范路径匹配。拒绝路径穿越、协议头、外部 URL；不能直接把键拼成本地路径或远程请求地址。
+
+状态与审核：`submitted` 对所有人冻结当前审核快照；教师只操作自身 `platform` 可编辑三态。管理员可操作两类课程；`approved/published/unpublished` 新图或清除先登记候审操作，生成 `review_id`（使用 `audit_log.id`；`action=course.cover_review_pending`、`target_id=course_code`，`after` 留内部候审键/拟清除动作、当前键及状态快照）。候审图只在有权的审核预览路由中读取，不能经公开/常规预览路由泄露；后续 POST 复核接口按 `review_id` 与课程、候审键和当前状态重查，审核员本人审阅素材、给出结论、事由和时间，写仅追加 `course.cover_review` 审计事件；`approved` 才可在同一 DB 事务内按当前键/状态做条件更新并写切换审计。审核员不得复核本人提交的候审操作；相同 `review_id` 只能产生一次结论（并发提交须唯一约束或事务锁兜底）。`review_id` 重复使用或当前键/状态已变 → 409；拒绝/失败保留旧图。复核范围：禁词、侵权、虚假/误导宣传、个人肖像授权；`unpublished` 修改仅影响重新上架后的公开图片，重新上架前管理员复核当前封面。`published` 无论替换或清除都必须先复核，不允许一个 `confirm` 字段代替人审。失败操作记录脱敏摘要。后端提交阶段再查状态与归属，原子更新当前键与审计；上传失败不得改键，旧对象只延后清理，清理失败告警/重试。重复清除无待审任务时成功且标记 `changed=false`。封面修改不触发课程六维内容重审，不更改内容/已发布版本或权益证书；讲次等变更仍遵循 §J-2.5。
+
+图片入口按课程码实时读取当前状态与已登记键。公开响应带与当前键关联的 `ETag`，使用 `Cache-Control: public, max-age=0, must-revalidate`；成功换图/清除后旧 ETag 不可再返回 `304`。预览响应 `Cache-Control: private, no-store`、`Vary: Cookie, Authorization`，每次重新校验会话/归属/权益，状态切换时不得读到过期授权图；图片的 CDN/反代不得绕过这两项检查。封面存储不可用时返回 `503/10904`，不回内部对象键/路径；实施须验证 Android/Web 从服务端配置的 HTTPS 出口可加载。
+
+协议错误：无登录 `401/10701`，有登录但角色/归属/权益不足 `403/10702`，不存在/软删除 `404/10201`；状态冻结、并发切换冲突或复核未通过 `409/10205`；文件大小 `413/10206`，类型不符 `415/10207`，解码/尺寸/多帧 `422/10208`；存储故障 `503/10904`。缺文件/缺事由/缺确认 `400/10001`；可校验的参数格式错 `400/10002`。错误 JSON `data:null`，`msg` 不含文件原名、对象键、内部路径、原图或密钥。
 
 ### 2.3 资源访问（模块 B 续）
 
@@ -285,9 +312,9 @@
 
 | 方法 | 路径 | 鉴权 | 说明 |
 |---|---|---|---|
-| GET | `/teacher/courses` | 教师 | 我的课程（草稿 / 待审 / 已上架） |
+| GET | `/teacher/courses` | 教师 | 我的课程（草稿 / 待审 / 已上架）；每项增加 `cover_url: string\|null` |
 | POST | `/teacher/courses` | 教师 | 新建课程（**自动分配课程码**） |
-| GET | `/teacher/courses/{code}` | 教师+归属 | 课程详情 |
+| GET | `/teacher/courses/{code}` | 教师+归属 | 课程详情；增加 `cover_url: string\|null` |
 | PATCH | `/teacher/courses/{code}` | 教师+归属 | 编辑（**不可改价格 / 上架状态 / 课程码**） |
 | POST | `/teacher/courses/{code}/submit` | 教师+归属 | **送审**（**三项前置校验**；失败返回**缺项明细**，§J-2.1） |
 | POST | `/teacher/courses/{code}/withdraw` | 教师+归属 | **撤回送审**（未被受理前，回到 `building`） |
@@ -319,7 +346,7 @@
 
 | 方法 | 路径 | 鉴权 | 说明 |
 |---|---|---|---|
-| GET | `/admin/courses` | 管理员 | 全部课程（含草稿 / 待审 / 已下架）；支持 `status` / `source` / `q` 筛选；每项带 `intro` / `lecture_count` / `content_version` / `published_version` / `published_at` / `has_unpublished_changes`；响应含 `stats` 与 `total_lectures`。**管理端展示格式**：`v{content_version}.0.0` + `YYYY-MM-DD HH:mm:ss`（内容取 `updated_at`，线上取 `published_at`） |
+| GET | `/admin/courses` | 管理员 | 全部课程（含草稿 / 待审 / 已下架）；支持 `status` / `source` / `q` 筛选；每项带 `intro` / `lecture_count` / `content_version` / `published_version` / `published_at` / `has_unpublished_changes` / `cover_url: string\|null`；响应含 `stats` 与 `total_lectures`。**管理端展示格式**：`v{content_version}.0.0` + `YYYY-MM-DD HH:mm:ss`（内容取 `updated_at`，线上取 `published_at`） |
 | POST | `/admin/courses/import-package` | 管理员 | **上传 ZIP 课程资源包导入平台课程**（推荐）：`multipart/form-data`，`file` 为 `.zip`，可选 `teacher_id` 覆盖清单归属；包内根目录需有 `manifest.json`；服务端安全解压并校验格式 / 资源后导入；**创建 `building` 草稿，不自动上架**；写审计。详见 `docs/课程导入-v1.md` |
 | POST | `/admin/courses/import` | 管理员 | **旧版清单导入（兼容 / 脚本）**：`confirm=true` + `manifest`；资源需预先放在 `ContentDir/imports/<source_root>/`；仍创建 `building` 草稿并写审计 |
 | DELETE | `/admin/courses/{code}` | 管理员 | **删除平台课程**：须带 `reason` + `confirm:true`；仅 `source=platform` 且无订单 / 权益 / 测评 / 证书；已上架须先下架；软删除 + `course_delete_log` + 审计，运营位同步 `removed` |
