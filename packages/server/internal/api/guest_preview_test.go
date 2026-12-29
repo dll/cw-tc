@@ -104,7 +104,7 @@ func TestGuestMediaDeniedForPaidLecture(t *testing.T) {
 func TestGuestPreviewDeniedWhenCourseNotPublished(t *testing.T) {
 	router, _, _, database := newResourceServerWithDB(t, true, "slides", "lesson/page.pdf", false)
 	defer database.Close()
-	if _, err := database.Exec(`UPDATE course SET status = 'draft' WHERE id = 1`); err != nil {
+	if _, err := database.Exec(`UPDATE course SET status = 'unpublished' WHERE id = 1`); err != nil {
 		t.Fatalf("改课程状态失败: %v", err)
 	}
 	resp := performJSON(t, router, http.MethodGet, "/api/v1/courses/AI-01/lectures/1/resources", "")
