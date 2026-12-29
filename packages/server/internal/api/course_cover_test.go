@@ -31,7 +31,7 @@ func TestCourseCoverLifecycle(t *testing.T) {
 	}
 
 	uploaded := performMultipartWithCookie(t, r, "/api/v1/admin/courses/C1/cover", boss, nil, "封面.PNG", []byte("fake-png-bytes"))
-	if uploaded.Code != http.StatusOK || !containsAll(uploaded.Body.String(), `"cover_url":"/api/v1/courses/C1/cover"`){
+	if uploaded.Code != http.StatusOK || !containsAll(uploaded.Body.String(), `"cover_url":"/api/v1/courses/C1/cover"`) {
 		t.Fatalf("封面应上传成功，实际 %d: %s", uploaded.Code, uploaded.Body.String())
 	}
 	stored := filepath.Join(contentDir, "covers", "C1.png")

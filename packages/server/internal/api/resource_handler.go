@@ -196,8 +196,7 @@ func (s *Server) streamSignedMedia(c *gin.Context) {
 			key, studentID,
 		).Scan(&kind, &courseID, &lectureNo, &isPreview, &previewCount, &status)
 	} else {
-		err = s.dbConn.QueryRowContext(c.Request.Context(), assetQuery, key,
-		).Scan(&kind, &courseID, &lectureNo, &isPreview, &previewCount, &status)
+		err = s.dbConn.QueryRowContext(c.Request.Context(), assetQuery, key).Scan(&kind, &courseID, &lectureNo, &isPreview, &previewCount, &status)
 	}
 	if err != nil || (kind != "video" && kind != "audio") {
 		c.JSON(http.StatusNotFound, envelope{Code: 10404, Msg: "资源不存在"})
@@ -259,8 +258,7 @@ func (s *Server) streamInlineAsset(c *gin.Context) {
 			assetID, studentID,
 		).Scan(&htmlKey, &lectureID, &courseID, &lectureNo, &isPreview, &previewCount, &status)
 	} else {
-		err = s.dbConn.QueryRowContext(c.Request.Context(), inlineQuery, assetID,
-		).Scan(&htmlKey, &lectureID, &courseID, &lectureNo, &isPreview, &previewCount, &status)
+		err = s.dbConn.QueryRowContext(c.Request.Context(), inlineQuery, assetID).Scan(&htmlKey, &lectureID, &courseID, &lectureNo, &isPreview, &previewCount, &status)
 	}
 	if err != nil {
 		c.JSON(http.StatusNotFound, envelope{Code: 10404, Msg: "资源不存在"})
