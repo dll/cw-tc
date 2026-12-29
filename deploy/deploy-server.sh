@@ -57,8 +57,12 @@ if [ -x /opt/flutter/bin/flutter ]; then
 
   sudo mkdir -p /var/www/cw-tc/student && sudo rm -rf /var/www/cw-tc/student/*
   tar -C "$REPO/packages/app/build/web" -cf - . | sudo tar -C /var/www/cw-tc/student -xf -
+  # Flutter 产物文件名固定（main.dart.js / flutter_bootstrap.js），浏览器会按启发式缓存长期沿用旧包，
+  # 表现为"发布成功但用户仍是旧前端"。这里把发布 SHA 打进入口 URL，换版即换 URL，强制重新下载。
+  sudo sed -i "s#main\.dart\.js#main.dart.js?v=$SHA#g" /var/www/cw-tc/student/flutter_bootstrap.js
+  sudo sed -i "s#flutter_bootstrap\.js#flutter_bootstrap.js?v=$SHA#g" /var/www/cw-tc/student/index.html
   sudo chown -R ubuntu:ubuntu /var/www/cw-tc/student
-  echo "学生端已更新"
+  echo "学生端已更新（入口戳 $SHA）"
 fi
 
 # --- 门户静态站 ---
