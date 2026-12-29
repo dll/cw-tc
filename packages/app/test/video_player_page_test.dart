@@ -4,6 +4,7 @@ import 'package:cw_tc_app/src/pages/video_player_page.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:video_player/video_player.dart';
 // video_player 2.8.7 未导出平台桩类型，测试使用其既有传递依赖。
 // ignore: depend_on_referenced_packages
 import 'package:video_player_platform_interface/video_player_platform_interface.dart';
@@ -16,6 +17,7 @@ class _FakeVideoPlatform extends VideoPlayerPlatform {
   int nextId = 1;
   bool failPlay = false;
   bool rejectPlayViaEvent = false;
+  bool rejectPlayLater = false;
   bool failInitialize = false;
 
   @override
@@ -59,7 +61,7 @@ class _FakeVideoPlatform extends VideoPlayerPlatform {
   Future<void> play(int playerId) async {
     calls.add('play');
     if (failPlay) throw Exception('自动播放被拦截');
-    if (rejectPlayViaEvent) {
+    if (rejectPlayViaEvent && !rejectPlayLater) {
       // Web 插件将 DOMException 放入事件流，play() Future 仍正常结束。
       streams[playerId]!.addError(
           PlatformException(code: 'VideoError', message: '自动播放被拦截'));
@@ -79,6 +81,11 @@ class _FakeVideoPlatform extends VideoPlayerPlatform {
 
   @override
   Widget buildView(int playerId) => const SizedBox.expand();
+
+  void sendError(int playerId) {
+    streams[playerId]!.addError(
+        PlatformException(code: 'VideoError', message: '播放事件错误'));
+  }
 }
 
 void main() {
@@ -180,6 +187,31 @@ void main() {
     ]);
     expect(platform.calls, containsAllInOrder(['play', 'volume:1.0', 'play']));
     expect(find.text('音量'), findsOneWidget);
+    expect(find.text('浏览器已拦截自动播放，点击播放即可有声播放'), findsNothing);
+  });
+
+  testWidgets('起播后延迟到达的事件流错误显示提示', (tester) async {
+    platform.rejectPlayViaEvent = true;
+    platform.rejectPlayLater = true;
+    await open(tester);
+    platform.sendError(1);
+    for (var i = 0; i < 5; i++) {
+      await tester.pump(const Duration(milliseconds: 10));
+    }
+    expect(find.text('浏览器已拦截自动播放，点击播放即可有声播放'), findsOneWidget);
+    expect(find.byIcon(Icons.play_circle_fill), findsWidgets);
+  });
+
+  testWidgets('起播成功后静音播放中的媒体错误不误报拦截提示', (tester) async {
+    await open(tester);
+    final controller = tester.widget<VideoPlayer>(find.byType(VideoPlayer)).controller;
+    controller.value = controller.value.copyWith(
+      isPlaying: true,
+      position: const Duration(seconds: 1),
+    );
+    await tester.pump();
+    platform.sendError(1);
+    await tester.pump();
     expect(find.text('浏览器已拦截自动播放，点击播放即可有声播放'), findsNothing);
   });
 

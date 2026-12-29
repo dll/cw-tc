@@ -282,8 +282,8 @@ class _PdfPreviewFallback extends StatefulWidget {
   const _PdfPreviewFallback({
     required this.resource,
     required this.api,
-    this.courseCode,
-    this.lectureNo,
+    required this.courseCode,
+    required this.lectureNo,
   });
 
   final LectureResource resource;
