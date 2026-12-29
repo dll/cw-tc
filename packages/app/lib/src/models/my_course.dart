@@ -3,6 +3,7 @@ class MyCourse {
   const MyCourse({
     required this.courseCode,
     required this.name,
+    this.coverUrl = '',
     this.majorId,
     this.majorName,
     required this.unlocked,
@@ -16,6 +17,7 @@ class MyCourse {
 
   final String courseCode;
   final String name;
+  final String coverUrl;
   final int? majorId;
   final String? majorName;
   final bool unlocked;
@@ -32,6 +34,7 @@ class MyCourse {
   factory MyCourse.fromJson(Map<String, dynamic> json) => MyCourse(
         courseCode: json['course_code'] as String? ?? '',
         name: json['name'] as String? ?? '',
+        coverUrl: json['cover_url'] as String? ?? '',
         majorId: (json['major_id'] as num?)?.toInt(),
         majorName: json['major_name'] as String?,
         unlocked: json['unlocked'] as bool? ?? false,

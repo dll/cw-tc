@@ -105,7 +105,19 @@ class _HomePageState extends State<HomePage> {
     return Card(
       color: theme.colorScheme.primaryContainer.withOpacity(0.35),
       child: ListTile(
-        leading: const Icon(Icons.play_circle_outline),
+        leading: course.coverUrl.isEmpty
+            ? const Icon(Icons.play_circle_outline)
+            : ClipRRect(
+                borderRadius: BorderRadius.circular(6),
+                child: Image.network(
+                  _api.mediaUrl(course.coverUrl),
+                  width: 64,
+                  height: 44,
+                  fit: BoxFit.cover,
+                  errorBuilder: (_, __, ___) =>
+                      const Icon(Icons.play_circle_outline),
+                ),
+              ),
         title: Text('继续学习 · ${course.name}'),
         subtitle: LinearProgressIndicator(
           value: course.progressPercent.clamp(0, 100) / 100,

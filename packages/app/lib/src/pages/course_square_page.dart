@@ -327,7 +327,7 @@ class _CourseCard extends StatelessWidget {
             child: Image.network(
               api.mediaUrl(course.coverUrl),
               width: 84,
-              height: 84,
+              height: 56,
               fit: BoxFit.cover,
               errorBuilder: (_, __, ___) => const SizedBox.shrink(),
             ),

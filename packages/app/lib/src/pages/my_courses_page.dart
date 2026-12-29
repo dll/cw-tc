@@ -63,6 +63,21 @@ class _MyCoursesPageState extends State<MyCoursesPage> {
     if (mounted) await _load();
   }
 
+  /// 列表缩略图：运营没配封面时留空，不用占位图伪造课程视觉。
+  Widget? _cover(MyCourse course) {
+    if (course.coverUrl.isEmpty) return null;
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(6),
+      child: Image.network(
+        _api.mediaUrl(course.coverUrl),
+        width: 64,
+        height: 44,
+        fit: BoxFit.cover,
+        errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final majors = <int, String>{};
@@ -168,6 +183,7 @@ class _MyCoursesPageState extends State<MyCoursesPage> {
                                         (c) => c.unlocked == unlocked))
                                       Card(
                                         child: ListTile(
+                                          leading: _cover(c),
                                           title: Text(c.name),
                                           subtitle: Column(
                                             crossAxisAlignment:
