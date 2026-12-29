@@ -14,6 +14,7 @@ import (
 type myCourse struct {
 	Code            string `json:"course_code"`
 	Name            string `json:"name"`
+	CoverURL        string `json:"cover_url"`
 	MajorID         any    `json:"major_id"`
 	MajorName       any    `json:"major_name"`
 	Unlocked        bool   `json:"unlocked"`
@@ -25,7 +26,7 @@ type myCourse struct {
 	LastLearnedAt   any    `json:"last_learned_at"`
 }
 
-const myCourseProjection = `SELECT co.id, co.course_code, co.name, co.major_id, m.name, co.price_cents, co.status,
+const myCourseProjection = `SELECT co.id, co.course_code, co.name, co.cover_key, co.major_id, m.name, co.price_cents, co.status,
        COUNT(DISTINCT l.id),
        COUNT(DISTINCT CASE WHEN lp.completed_at IS NOT NULL THEN l.id END),
        (SELECT l2.no FROM lecture_progress p2 JOIN lecture l2 ON l2.id = p2.lecture_id
@@ -82,10 +83,12 @@ func scanMyCourse(scanner interface{ Scan(...any) error }) (myCourse, error) {
 	var lastNo sql.NullInt64
 	var lastAt sql.NullString
 	var entitled bool
-	if err := scanner.Scan(&id, &item.Code, &item.Name, &majorID, &majorName, &price, &courseStatus,
+	var coverKey string
+	if err := scanner.Scan(&id, &item.Code, &item.Name, &coverKey, &majorID, &majorName, &price, &courseStatus,
 		&item.LectureCount, &item.LearnedLectures, &lastNo, &lastAt, &entitled); err != nil {
 		return myCourse{}, err
 	}
+	item.CoverURL = coverURL(item.Code, coverKey)
 	item.MajorID = nullableInt(majorID)
 	item.MajorName = nullableString(majorName)
 	item.Unlocked = entitled || (price == 0 && courseStatus == "published")
