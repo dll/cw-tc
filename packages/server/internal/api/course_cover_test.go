@@ -1,0 +1,107 @@
+package api
+
+import (
+	"net/http"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+// 课程封面生命周期：未设置 404 → 管理员上传 → 公开可取 + 列表/详情带 cover_url → 清除后回到 404。
+func TestCourseCoverLifecycle(t *testing.T) {
+	server, database, _, _ := adminDetailServer(t)
+	defer database.Close()
+	contentDir := t.TempDir()
+	server.cfg.ContentDir = contentDir
+	r := server.Router()
+	boss := teacherToken(t, r, "boss")
+
+	if got := performJSON(t, r, http.MethodGet, "/api/v1/courses/C1/cover", ""); got.Code != http.StatusNotFound {
+		t.Fatalf("未设置封面应 404，实际 %d: %s", got.Code, got.Body.String())
+	}
+	listBefore := performJSON(t, r, http.MethodGet, "/api/v1/courses", "")
+	detailBefore := performJSON(t, r, http.MethodGet, "/api/v1/courses/C1", "")
+	if !containsAll(listBefore.Body.String(), `"cover_url":""`) || !containsAll(detailBefore.Body.String(), `"cover_url":""`) {
+		t.Fatalf("未设置封面时 cover_url 应为空串：%s | %s", listBefore.Body.String(), detailBefore.Body.String())
+	}
+
+	bad := performMultipartWithCookie(t, r, "/api/v1/admin/courses/C1/cover", boss, nil, "note.txt", []byte("not-an-image"))
+	if bad.Code != http.StatusBadRequest {
+		t.Fatalf("非图片应 400，实际 %d: %s", bad.Code, bad.Body.String())
+	}
+
+	uploaded := performMultipartWithCookie(t, r, "/api/v1/admin/courses/C1/cover", boss, nil, "封面.PNG", []byte("fake-png-bytes"))
+	if uploaded.Code != http.StatusOK || !containsAll(uploaded.Body.String(), `"cover_url":"/api/v1/courses/C1/cover"`){
+		t.Fatalf("封面应上传成功，实际 %d: %s", uploaded.Code, uploaded.Body.String())
+	}
+	stored := filepath.Join(contentDir, "covers", "C1.png")
+	if _, err := os.Stat(stored); err != nil {
+		t.Fatalf("封面文件应落盘到 covers/C1.png：%v", err)
+	}
+
+	cover := performJSON(t, r, http.MethodGet, "/api/v1/courses/C1/cover", "")
+	if cover.Code != http.StatusOK || cover.Body.String() != "fake-png-bytes" {
+		t.Fatalf("公开封面应返回原字节，实际 %d %q", cover.Code, cover.Body.String())
+	}
+	listAfter := performJSON(t, r, http.MethodGet, "/api/v1/courses", "")
+	detailAfter := performJSON(t, r, http.MethodGet, "/api/v1/courses/C1", "")
+	if !containsAll(listAfter.Body.String(), `"cover_url":"/api/v1/courses/C1/cover"`) || !containsAll(detailAfter.Body.String(), `"cover_url":"/api/v1/courses/C1/cover"`) {
+		t.Fatalf("列表与详情都应带 cover_url：%s | %s", listAfter.Body.String(), detailAfter.Body.String())
+	}
+
+	if got := performJSONWithBearer(t, r, http.MethodDelete, "/api/v1/admin/courses/C1/cover", "", boss); got.Code != http.StatusOK {
+		t.Fatalf("管理员清除封面应 200，实际 %d: %s", got.Code, got.Body.String())
+	}
+	if got := performJSON(t, r, http.MethodGet, "/api/v1/courses/C1/cover", ""); got.Code != http.StatusNotFound {
+		t.Fatalf("清除后应 404，实际 %d", got.Code)
+	}
+}
+
+// 教师只能给自己「可编辑状态」的课程设封面；已上架课程（published）不允许改。
+func TestTeacherCourseCoverRequiresEditable(t *testing.T) {
+	server, database, _, _ := adminDetailServer(t)
+	defer database.Close()
+	contentDir := t.TempDir()
+	server.cfg.ContentDir = contentDir
+	r := server.Router()
+	teacher := teacherToken(t, r, "t1")
+
+	if got := performMultipartWithCookie(t, r, "/api/v1/teacher/courses/C1/cover", teacher, nil, "c.png", []byte("png")); got.Code != http.StatusConflict {
+		t.Fatalf("已上架课程改封面应 409，实际 %d: %s", got.Code, got.Body.String())
+	}
+
+	if got := performJSONWithBearer(t, r, http.MethodPost, "/api/v1/teacher/courses",
+		`{"course_code":"TC-COVER","name":"封面课","line":"main"}`, teacher); got.Code != http.StatusOK {
+		t.Fatalf("创建课程失败: %d %s", got.Code, got.Body.String())
+	}
+	upload := performMultipartWithCookie(t, r, "/api/v1/teacher/courses/TC-COVER/cover", teacher, nil, "cover.webp", []byte("webp-bytes"))
+	if upload.Code != http.StatusOK || !containsAll(upload.Body.String(), `"cover_url":"/api/v1/courses/TC-COVER/cover"`) {
+		t.Fatalf("教师给自己的可编辑课程设封面应 200，实际 %d: %s", upload.Code, upload.Body.String())
+	}
+	// 未上架的课程不对外暴露封面（公开接口只认 published 课程详情，但封面路由按课程存在即可取到）。
+	if got := performJSON(t, r, http.MethodGet, "/api/v1/courses/TC-COVER/cover", ""); got.Code != http.StatusOK {
+		t.Fatalf("封面路由应能取到已上传封面，实际 %d", got.Code)
+	}
+	if _, err := os.Stat(filepath.Join(contentDir, "covers", "TC-COVER.webp")); err != nil {
+		t.Fatalf("教师封面应落盘：%v", err)
+	}
+}
+
+// 越权与不存在：其他教师的课程、以及不存在的课程都不能设封面。
+func TestCourseCoverAuthorization(t *testing.T) {
+	server, database, _, _ := adminDetailServer(t)
+	defer database.Close()
+	server.cfg.ContentDir = t.TempDir()
+	r := server.Router()
+	ops := teacherToken(t, r, "ops")
+
+	if got := performMultipartWithCookie(t, r, "/api/v1/teacher/courses/C1/cover", ops, nil, "c.png", []byte("png")); got.Code != http.StatusForbidden {
+		t.Fatalf("非本人课程应 403，实际 %d: %s", got.Code, got.Body.String())
+	}
+	if got := performMultipartWithCookie(t, r, "/api/v1/admin/courses/NO-SUCH/cover", ops, nil, "c.png", []byte("png")); got.Code != http.StatusNotFound {
+		t.Fatalf("不存在课程应 404，实际 %d: %s", got.Code, got.Body.String())
+	}
+	if got := performJSON(t, r, http.MethodGet, "/api/v1/courses/NO-SUCH/cover", ""); got.Code != http.StatusNotFound {
+		t.Fatalf("不存在课程的封面应 404，实际 %d", got.Code)
+	}
+}

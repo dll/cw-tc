@@ -45,16 +45,23 @@ func (s *Server) listLectureResources(c *gin.Context) {
 	// 免费讲次 = 上游试学标记 OR 讲次号 <= 平台配置的免费预览讲次数。
 	// 下架课程不再对外提供试学；已购学员仍可继续访问（PRD B-8）。
 	isPreview = status == "published" && (isPreview || no <= freePreviewLectures)
-	student := c.MustGet(studentContextKey).(identity.Student)
+	// 试学讲次对游客开放（学生端试学入口不要求登录）；非试学讲次仍需登录 + 权益。
+	student, hasStudent := currentStudent(c)
 	if status != "published" {
-		if !s.hasActiveEntitlement(c.Request.Context(), student.ID, courseID) {
+		if !hasStudent || !s.hasActiveEntitlement(c.Request.Context(), student.ID, courseID) {
 			c.JSON(http.StatusForbidden, envelope{Code: 10703, Msg: "无学习权限"})
+			return
+		}
+	} else if !hasStudent {
+		if !isPreview {
+			c.JSON(http.StatusUnauthorized, envelope{Code: 10701, Msg: "未认证"})
 			return
 		}
 	} else if !s.checkResourceAccess(c, student.ID, courseID, isPreview) {
 		c.JSON(http.StatusForbidden, envelope{Code: 10703, Msg: "无学习权限"})
 		return
 	}
+	studentID := student.ID
 	reviewing := course.HasPendingUrgentFix(c.Request.Context(), s.dbConn, c.Param("courseCode"))
 	rows, err := s.dbConn.QueryContext(c.Request.Context(), `SELECT id, kind, title, storage_key, size_bytes FROM asset WHERE lecture_id = $1 ORDER BY CASE WHEN kind = 'video' THEN 0 ELSE 1 END, sort ASC, id ASC`, lectureID)
 	if err != nil {
@@ -78,7 +85,7 @@ func (s *Server) listLectureResources(c *gin.Context) {
 		item := gin.H{"kind": kind, "title": title, "storage_key": storageKey, "size_bytes": sizeBytes.Int64, "expires_at": expires.Unix(), "signature": sig, "content_reviewing": reviewing}
 		if kind == "html" {
 			inlineExpires := time.Now().Add(2 * time.Hour)
-			item["inline_base_url"] = "/api/v1/assets/inline/" + strconv.FormatInt(student.ID, 10) + "/" + strconv.FormatInt(assetID, 10) + "/" + strconv.FormatInt(inlineExpires.Unix(), 10) + "/" + resource.Sign(secret, inlineSignatureKey(assetID, student.ID), inlineExpires) + "/"
+			item["inline_base_url"] = "/api/v1/assets/inline/" + strconv.FormatInt(studentID, 10) + "/" + strconv.FormatInt(assetID, 10) + "/" + strconv.FormatInt(inlineExpires.Unix(), 10) + "/" + resource.Sign(secret, inlineSignatureKey(assetID, studentID), inlineExpires) + "/"
 		}
 		// 视频/音频：COS 可读则下发预签名 URL（Web 播放器无法带 Bearer 头，需自认证 URL）。
 		// COS 不可用时下发绑定学员的短时签名 URL；播放器不能可靠地附加 Bearer/Cookie。
@@ -93,8 +100,8 @@ func (s *Server) listLectureResources(c *gin.Context) {
 				q := url.Values{}
 				q.Set("key", storageKey)
 				q.Set("expires", strconv.FormatInt(mediaExpires.Unix(), 10))
-				q.Set("student", strconv.FormatInt(student.ID, 10))
-				q.Set("sig", resource.Sign(secret, mediaSignatureKey(storageKey, student.ID), mediaExpires))
+				q.Set("student", strconv.FormatInt(studentID, 10))
+				q.Set("sig", resource.Sign(secret, mediaSignatureKey(storageKey, studentID), mediaExpires))
 				item["url"] = "/api/v1/assets/media?" + q.Encode()
 			}
 		}
@@ -160,6 +167,7 @@ func (s *Server) downloadAsset(c *gin.Context) {
 
 // streamSignedMedia 使用绑定学员与资源的短时签名，供浏览器原生 video/audio 请求使用。
 // 每次请求重新检查权益，退款或撤销权益后即使签名未过期也不能继续读取。
+// student=0 表示游客（试学）：只放行已上架课程的试学讲次，且不允许任何学员私有数据。
 func (s *Server) streamSignedMedia(c *gin.Context) {
 	if s.cfg == nil || s.dbConn == nil {
 		c.JSON(http.StatusServiceUnavailable, envelope{Code: 10902, Msg: "资源不可用"})
@@ -168,7 +176,7 @@ func (s *Server) streamSignedMedia(c *gin.Context) {
 	key := c.Query("key")
 	studentID, studentErr := strconv.ParseInt(c.Query("student"), 10, 64)
 	expiresUnix, expiresErr := strconv.ParseInt(c.Query("expires"), 10, 64)
-	if key == "" || studentErr != nil || studentID <= 0 || expiresErr != nil || !isCosBackedKey(key) ||
+	if key == "" || studentErr != nil || studentID < 0 || expiresErr != nil || !isCosBackedKey(key) ||
 		!resource.Verify([]byte(s.cfg.SessionSecret), mediaSignatureKey(key, studentID), time.Unix(expiresUnix, 0), c.Query("sig")) {
 		c.JSON(http.StatusForbidden, envelope{Code: 10703, Msg: "签名无效或已过期"})
 		return
@@ -178,17 +186,30 @@ func (s *Server) streamSignedMedia(c *gin.Context) {
 	var lectureNo, previewCount int
 	var isPreview bool
 	var status string
-	err := s.dbConn.QueryRowContext(c.Request.Context(),
-		`SELECT a.kind, l.course_id, l.no, l.is_preview, co.free_preview_lectures, co.status
-		 FROM asset a JOIN lecture l ON l.id = a.lecture_id JOIN course co ON co.id = l.course_id
-		 JOIN student st ON st.id = $2 AND st.status = 'active'
-		 WHERE a.storage_key = $1 AND co.deleted_at IS NULL`, key, studentID,
-	).Scan(&kind, &courseID, &lectureNo, &isPreview, &previewCount, &status)
+	assetQuery := `SELECT a.kind, l.course_id, l.no, l.is_preview, co.free_preview_lectures, co.status
+	 FROM asset a JOIN lecture l ON l.id = a.lecture_id JOIN course co ON co.id = l.course_id
+	 WHERE a.storage_key = $1 AND co.deleted_at IS NULL`
+	var err error
+	if studentID > 0 {
+		err = s.dbConn.QueryRowContext(c.Request.Context(),
+			assetQuery+` AND EXISTS (SELECT 1 FROM student st WHERE st.id = $2 AND st.status = 'active')`,
+			key, studentID,
+		).Scan(&kind, &courseID, &lectureNo, &isPreview, &previewCount, &status)
+	} else {
+		err = s.dbConn.QueryRowContext(c.Request.Context(), assetQuery, key,
+		).Scan(&kind, &courseID, &lectureNo, &isPreview, &previewCount, &status)
+	}
 	if err != nil || (kind != "video" && kind != "audio") {
 		c.JSON(http.StatusNotFound, envelope{Code: 10404, Msg: "资源不存在"})
 		return
 	}
-	if status != "published" {
+	if studentID == 0 {
+		// 游客只能看已上架课程的试学讲次，其余一律拒绝（不泄露付费资源）。
+		if status != "published" || !(isPreview || lectureNo <= previewCount) {
+			c.JSON(http.StatusForbidden, envelope{Code: 10703, Msg: "无学习权限"})
+			return
+		}
+	} else if status != "published" {
 		if !s.hasActiveEntitlement(c.Request.Context(), studentID, courseID) {
 			c.JSON(http.StatusForbidden, envelope{Code: 10703, Msg: "无学习权限"})
 			return
@@ -218,7 +239,7 @@ func (s *Server) streamInlineAsset(c *gin.Context) {
 	studentID, studentErr := strconv.ParseInt(c.Param("student"), 10, 64)
 	assetID, assetErr := strconv.ParseInt(c.Param("asset"), 10, 64)
 	expiresUnix, expiresErr := strconv.ParseInt(c.Param("expires"), 10, 64)
-	if studentErr != nil || studentID <= 0 || assetErr != nil || assetID <= 0 || expiresErr != nil ||
+	if studentErr != nil || studentID < 0 || assetErr != nil || assetID <= 0 || expiresErr != nil ||
 		!resource.Verify([]byte(s.cfg.SessionSecret), inlineSignatureKey(assetID, studentID), time.Unix(expiresUnix, 0), c.Param("sig")) {
 		c.JSON(http.StatusForbidden, envelope{Code: 10703, Msg: "签名无效或已过期"})
 		return
@@ -228,17 +249,30 @@ func (s *Server) streamInlineAsset(c *gin.Context) {
 	var lectureNo, previewCount int
 	var isPreview bool
 	var status string
-	err := s.dbConn.QueryRowContext(c.Request.Context(),
-		`SELECT a.storage_key, l.id, l.course_id, l.no, l.is_preview, co.free_preview_lectures, co.status
-		 FROM asset a JOIN lecture l ON l.id = a.lecture_id JOIN course co ON co.id = l.course_id
-		 JOIN student st ON st.id = $2 AND st.status = 'active'
-		 WHERE a.id = $1 AND a.kind = 'html' AND co.deleted_at IS NULL`, assetID, studentID,
-	).Scan(&htmlKey, &lectureID, &courseID, &lectureNo, &isPreview, &previewCount, &status)
+	inlineQuery := `SELECT a.storage_key, l.id, l.course_id, l.no, l.is_preview, co.free_preview_lectures, co.status
+	 FROM asset a JOIN lecture l ON l.id = a.lecture_id JOIN course co ON co.id = l.course_id
+	 WHERE a.id = $1 AND a.kind = 'html' AND co.deleted_at IS NULL`
+	var err error
+	if studentID > 0 {
+		err = s.dbConn.QueryRowContext(c.Request.Context(),
+			inlineQuery+` AND EXISTS (SELECT 1 FROM student st WHERE st.id = $2 AND st.status = 'active')`,
+			assetID, studentID,
+		).Scan(&htmlKey, &lectureID, &courseID, &lectureNo, &isPreview, &previewCount, &status)
+	} else {
+		err = s.dbConn.QueryRowContext(c.Request.Context(), inlineQuery, assetID,
+		).Scan(&htmlKey, &lectureID, &courseID, &lectureNo, &isPreview, &previewCount, &status)
+	}
 	if err != nil {
 		c.JSON(http.StatusNotFound, envelope{Code: 10404, Msg: "资源不存在"})
 		return
 	}
-	if status != "published" {
+	if studentID == 0 {
+		// 游客只允许试学讲次的 HTML 讲义及其同目录静态依赖。
+		if status != "published" || !(isPreview || lectureNo <= previewCount) {
+			c.JSON(http.StatusForbidden, envelope{Code: 10703, Msg: "无学习权限"})
+			return
+		}
+	} else if status != "published" {
 		if !s.hasActiveEntitlement(c.Request.Context(), studentID, courseID) {
 			c.JSON(http.StatusForbidden, envelope{Code: 10703, Msg: "无学习权限"})
 			return

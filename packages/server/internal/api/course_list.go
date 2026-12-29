@@ -97,7 +97,7 @@ func (s *Server) listPublicCourses(c *gin.Context) {
 	listArgs := append(append([]any{}, args...), pageSize, (page-1)*pageSize)
 	limitIdx := strconv.Itoa(len(listArgs) - 1)
 	offsetIdx := strconv.Itoa(len(listArgs))
-	query := `SELECT c.course_code, c.name, c.intro, c.price_cents, c.original_price_cents, c.major_id, m.name, c.line, c.lecture_count, c.free_preview_lectures` +
+	query := `SELECT c.course_code, c.name, c.cover_key, c.intro, c.price_cents, c.original_price_cents, c.major_id, m.name, c.line, c.lecture_count, c.free_preview_lectures` +
 		` FROM course c LEFT JOIN major m ON m.id = c.major_id` + clause +
 		` ORDER BY ` + orderBy + ` LIMIT $` + limitIdx + ` OFFSET $` + offsetIdx
 
@@ -110,20 +110,21 @@ func (s *Server) listPublicCourses(c *gin.Context) {
 
 	items := make([]gin.H, 0)
 	for rows.Next() {
-		var code, name, line string
+		var code, name, coverKey, line string
 		var intro *string
 		var price int64
 		var original *int64
 		var majorID *int64
 		var majorName *string
 		var lectureCount, freePreview int
-		if err := rows.Scan(&code, &name, &intro, &price, &original, &majorID, &majorName, &line, &lectureCount, &freePreview); err != nil {
+		if err := rows.Scan(&code, &name, &coverKey, &intro, &price, &original, &majorID, &majorName, &line, &lectureCount, &freePreview); err != nil {
 			c.JSON(http.StatusServiceUnavailable, envelope{Code: 10902, Msg: "课程数据不可用"})
 			return
 		}
 		items = append(items, gin.H{
 			"course_code":           code,
 			"name":                  name,
+			"cover_url":             coverURL(code, coverKey),
 			"intro":                 intro,
 			"price_cents":           price,
 			"original_price_cents":  original,

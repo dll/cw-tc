@@ -110,7 +110,8 @@ func TestLectureResourcesReturnsSignedURLs(t *testing.T) {
 }
 
 func TestLectureResourcesRequiresAuth(t *testing.T) {
-	router, _, _ := newResourceServer(t, true, "slides", "x.pdf", false)
+	// 只有试学讲次对游客开放；非试学讲次未登录必须 401。
+	router, _, _ := newResourceServer(t, false, "slides", "x.pdf", false)
 	if resp := performJSON(t, router, http.MethodGet, "/api/v1/courses/AI-01/lectures/1/resources", ``); resp.Code != http.StatusUnauthorized {
 		t.Fatalf("未登录应 401: %d", resp.Code)
 	}
