@@ -29,12 +29,22 @@ jobs:
        github.event.workflow_run.head_branch == 'main')
     runs-on: ubuntu-latest
     steps:
-      - name: 触发服务器端部署脚本
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+
+      - name: 同步仓库权威部署脚本并执行服务器端构建
         run: |
           mkdir -p ~/.ssh
           printf '%s\n' "${{ secrets.DEPLOY_SSH_KEY }}" > ~/.ssh/id_ed25519
           chmod 600 ~/.ssh/id_ed25519
           ssh-keyscan -H "${{ secrets.DEPLOY_HOST }}" >> ~/.ssh/known_hosts 2>/dev/null
+          # 服务器端 deploy-staging.sh 长期未随仓库更新，flutter build web 缺 --web-renderer html，
+          # 部署时覆盖 /var/www/cw-tc/student 后线上回到 renderer:auto → 白屏。
+          # 这里用仓库内权威脚本 deploy/deploy-server.sh（含 --web-renderer html + 渲染器/字体门禁）
+          # 整体替换服务器上的过期脚本，取代脆断式 sed 注入。
+          scp -i ~/.ssh/id_ed25519 -o StrictHostKeyChecking=no \
+            -o ServerAliveInterval=30 -o ServerAliveCountMax=20 \
+            deploy/deploy-server.sh \
+            "${{ secrets.DEPLOY_USER }}@${{ secrets.DEPLOY_HOST }}:/tmp/cw-tc-deploy-server.sh"
           ssh -i ~/.ssh/id_ed25519 -o StrictHostKeyChecking=no \
             -o ServerAliveInterval=30 -o ServerAliveCountMax=20 \
             "${{ secrets.DEPLOY_USER }}@${{ secrets.DEPLOY_HOST }}" \
@@ -43,13 +53,10 @@ jobs:
              test -f "$SCRIPT"
              OWNER=$(stat -c "%U:%G" "$SCRIPT")
              sudo cp -a "$SCRIPT" "$SCRIPT.bak.$(date +%Y%m%d%H%M%S)"
-             if grep -q -- ") --web-renderer html" "$SCRIPT"; then
-               sudo sed -i "s#) --web-renderer html#--web-renderer html )#" "$SCRIPT"
-             fi
-             if ! grep -q -- "flutter build web --release --base-href=/student/ --web-renderer html" "$SCRIPT"; then
-               sudo sed -i "s#flutter build web --release --base-href=/student/#flutter build web --release --base-href=/student/ --web-renderer html#" "$SCRIPT"
-             fi
+             sudo cp -f /tmp/cw-tc-deploy-server.sh "$SCRIPT"
              sudo chown "$OWNER" "$SCRIPT"
+             sudo chmod 0755 "$SCRIPT"
+             rm -f /tmp/cw-tc-deploy-server.sh
              echo "--- flutter build web ---"
              grep -n "flutter build web" "$SCRIPT" || true
              grep -q -- "flutter build web --release --base-href=/student/ --web-renderer html" "$SCRIPT"
