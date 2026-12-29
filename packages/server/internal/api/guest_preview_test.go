@@ -75,8 +75,8 @@ func TestGuestSignedMediaStreams(t *testing.T) {
 	req.Header.Set("Range", "bytes=0-5")
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, req)
-	if rec.Code != http.StatusPartialContent || rec.Body.String() != "guest" {
-		t.Fatalf("游客 Range 请求应 206+前 5 字节，实际 %d %q", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusPartialContent || rec.Body.String() != "guest-" {
+		t.Fatalf("游客 Range 请求应 206+前 6 字节，实际 %d %q", rec.Code, rec.Body.String())
 	}
 }
 
@@ -97,6 +97,19 @@ func TestGuestMediaDeniedForPaidLecture(t *testing.T) {
 	resp := performJSON(t, router, http.MethodGet, "/api/v1/assets/media?"+query.Encode(), "")
 	if resp.Code != http.StatusForbidden {
 		t.Fatalf("游客访问付费讲次视频应 403，实际 %d: %s", resp.Code, resp.Body.String())
+	}
+}
+
+// 下架/草稿课程的试学不再对外提供：游客必须被拒，不能拿旧链接继续看。
+func TestGuestPreviewDeniedWhenCourseNotPublished(t *testing.T) {
+	router, _, _, database := newResourceServerWithDB(t, true, "slides", "lesson/page.pdf", false)
+	defer database.Close()
+	if _, err := database.Exec(`UPDATE course SET status = 'draft' WHERE id = 1`); err != nil {
+		t.Fatalf("改课程状态失败: %v", err)
+	}
+	resp := performJSON(t, router, http.MethodGet, "/api/v1/courses/AI-01/lectures/1/resources", "")
+	if resp.Code != http.StatusForbidden {
+		t.Fatalf("非上架课程的试学应 403，实际 %d: %s", resp.Code, resp.Body.String())
 	}
 }
 

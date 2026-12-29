@@ -87,6 +87,31 @@ func TestTeacherCourseCoverRequiresEditable(t *testing.T) {
 	}
 }
 
+// 边界：内容目录未配置、空文件、DB 记了 key 但文件丢失，都要给出明确错误而不是 200。
+func TestCourseCoverEdgeCases(t *testing.T) {
+	server, database, _, _ := adminDetailServer(t)
+	defer database.Close()
+	r := server.Router()
+	boss := teacherToken(t, r, "boss")
+
+	server.cfg.ContentDir = ""
+	if got := performMultipartWithCookie(t, r, "/api/v1/admin/courses/C1/cover", boss, nil, "c.png", []byte("png")); got.Code != http.StatusServiceUnavailable {
+		t.Fatalf("内容目录未配置应 503，实际 %d: %s", got.Code, got.Body.String())
+	}
+
+	server.cfg.ContentDir = t.TempDir()
+	if got := performMultipartWithCookie(t, r, "/api/v1/admin/courses/C1/cover", boss, nil, "c.png", []byte{}); got.Code != http.StatusBadRequest {
+		t.Fatalf("空文件应 400，实际 %d: %s", got.Code, got.Body.String())
+	}
+
+	if _, err := database.Exec(`UPDATE course SET cover_key = 'covers/missing.png' WHERE id = 1`); err != nil {
+		t.Fatalf("写入 cover_key 失败: %v", err)
+	}
+	if got := performJSON(t, r, http.MethodGet, "/api/v1/courses/C1/cover", ""); got.Code != http.StatusNotFound {
+		t.Fatalf("封面文件缺失应 404，实际 %d: %s", got.Code, got.Body.String())
+	}
+}
+
 // 越权与不存在：其他教师的课程、以及不存在的课程都不能设封面。
 func TestCourseCoverAuthorization(t *testing.T) {
 	server, database, _, _ := adminDetailServer(t)
