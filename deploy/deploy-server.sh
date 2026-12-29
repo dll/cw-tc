@@ -4,8 +4,19 @@ set -euo pipefail
 export PATH=/usr/local/go/bin:$PATH GOPROXY=https://goproxy.cn,direct
 export FLUTTER_STORAGE_BASE_URL=https://storage.flutter-io.cn PUB_HOSTED_URL=https://pub.flutter-io.cn
 REPO=/opt/cw-tc-build/repo; ROOT=/opt/cw-tc
-cd "$REPO"; git fetch --quiet origin; git checkout --quiet main; git reset --hard --quiet origin/main
+cd "$REPO"
+# 腾讯云到 github.com 的 443 经常超时（22 端口通），拉不到远端时不能假装同步成功：
+# 明确降级为"用已检出 HEAD 构建"，并在输出与 manifest 里写清 stale，方便事后核对发布来源。
+if timeout 120 git fetch --quiet origin 2>/dev/null; then
+  git checkout --quiet main
+  git reset --hard --quiet origin/main
+  SYNC="synced:origin/main"
+else
+  SYNC="stale:local-head"
+  echo "WARN GitHub 不可达，改用已检出 HEAD 构建（$SYNC）——本次发布不自证为最新 main" >&2
+fi
 SHA=$(git rev-parse --short=12 HEAD)
+echo "build source=$SYNC sha=$SHA"
 
 # --- 后端 ---
 ( cd packages/server && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath \
@@ -14,7 +25,7 @@ RID="$(date -u +%Y%m%dT%H%M%SZ)-$SHA"; RD="$ROOT/releases/$RID"
 mkdir -p "$RD/bin" "$RD/migrations"
 install -m 0755 /tmp/cw-tc-server "$RD/bin/cw-tc-server"
 cp -R "$REPO/packages/server/migrations/postgres" "$RD/migrations/"
-printf 'release_id=%s\ncommit=%s\nenvironment=production\ndatabase_driver=postgres\n' "$RID" "$SHA" > "$RD/RELEASE-MANIFEST.txt"
+printf 'release_id=%s\ncommit=%s\nenvironment=production\ndatabase_driver=postgres\nsource=%s\n' "$RID" "$SHA" "$SYNC" > "$RD/RELEASE-MANIFEST.txt"
 ln -sfn "$RD" "$ROOT/current"
 sudo systemctl restart cw-tc-server
 
