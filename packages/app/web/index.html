@@ -31,6 +31,25 @@
 
   <title>第三课堂 · 学员端</title>
   <link rel="manifest" href="manifest.json">
+
+  <script>
+    // CanvasKit 默认从 www.gstatic.com 加载；国内网络不可达时引擎无法初始化 → 整页白屏。
+    // 引擎（main.dart.js）实际读取的是 window.flutterConfiguration.canvasKitBaseUrl，
+    // 而不是 _flutter.loader.load({config:…})。这里在引擎初始化前指向同源 canvaskit/，
+    // 使 renderer=auto 的构建也能自托管 CanvasKit，避免白屏（与 --web-renderer html 双保险）。
+    window.flutterConfiguration = {
+      canvasKitBaseUrl: "canvaskit/",
+    };
+
+    // 卸载历史版本的 service worker（2026-12-29）。
+    // 旧 SW 会把上一版 main.dart.js 长期缓存，换渲染器/换包后老用户仍加载旧产物，
+    // 表现为"清缓存前怎么刷新都白屏"。这里在每次加载时主动注销，只留 HTTP 缓存。
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.getRegistrations().then(function (rs) {
+        rs.forEach(function (r) { r.unregister(); });
+      }).catch(function () {});
+    }
+  </script>
 </head>
 <body>
   <script src="flutter_bootstrap.js" async></script>
