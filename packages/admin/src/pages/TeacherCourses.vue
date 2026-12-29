@@ -2,6 +2,7 @@
 import { ref, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { listTeacherCourses, createTeacherCourse, updateTeacherCourse, deleteTeacherCourse, submitCourse, listPublicMajors, createContentRequest, listMyContentRequests, getTeacherCourseContent, addTeacherLecture, uploadTeacherAsset, deleteTeacherAsset, uploadTeacherCover, removeTeacherCover, type AdminCourse, type ContentRequestItem, type MajorItem, type TeacherCourseContent } from '@/api/client'
+import CoverThumb from '@/components/CoverThumb.vue'
 
 const rows = ref<AdminCourse[]>([])
 const coverTarget = ref<AdminCourse | null>(null)
@@ -257,7 +258,7 @@ async function openMyRequests() {
     <el-table v-loading="loading" :data="rows" stripe>
       <el-table-column prop="course_code" label="课程码" width="200" />
       <el-table-column label="封面" width="100">
-        <template #default="{ row }"><img v-if="row.cover_url && row.status === 'published'" :src="row.cover_url" alt="课程封面" style="width:72px;height:48px;object-fit:cover" /><span v-else>{{ row.cover_url ? '预览需登录' : '暂无封面' }}</span></template>
+        <template #default="{ row }"><CoverThumb :code="row.course_code" :status="row.status" :cover-url="row.cover_url" /></template>
       </el-table-column>
       <el-table-column prop="name" label="课程名" />
       <el-table-column label="状态" width="100">

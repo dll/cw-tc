@@ -373,6 +373,14 @@ export async function previewAdminCoverReview(code: string, id: number): Promise
   const response = await http.get(`/admin/courses/${encodeURIComponent(code)}/cover/reviews/${id}/preview`, { responseType: 'blob' })
   return response.data as Blob
 }
+/**
+ * 受控鉴权取图：未发布课程的封面走鉴权预览入口（Bearer 由 axios 拦截器附带），
+ * 返回字节供前端转 object URL。绝不把 token 拼进 URL，也绝不改成公开访问。
+ */
+export async function fetchCourseCoverPreview(code: string): Promise<Blob> {
+  const response = await http.get(`/course-covers/${encodeURIComponent(code)}/preview`, { responseType: 'blob' })
+  return response.data as Blob
+}
 export async function uploadTeacherCover(code: string, file: File): Promise<CoverChange> {
   const body = new FormData()
   body.append('file', file)

@@ -34,6 +34,7 @@ import {
   type MajorItem,
   type UserItem,
 } from '@/api/client'
+import CoverThumb from '@/components/CoverThumb.vue'
 
 const rows = ref<AdminCourse[]>([])
 const coverPending = ref<{ code: string; id: number } | null>(null)
@@ -626,7 +627,7 @@ async function submitReview() {
       <el-table-column type="selection" width="50" />
       <el-table-column prop="course_code" label="课程码" width="120" />
       <el-table-column label="封面" width="100">
-        <template #default="{ row }"><img v-if="row.cover_url" :src="row.cover_url" alt="课程封面" style="width: 72px; height: 48px; object-fit: cover" /><span v-else>暂无封面</span></template>
+        <template #default="{ row }"><CoverThumb :code="row.course_code" :status="row.status" :cover-url="row.cover_url" /></template>
       </el-table-column>
       <el-table-column label="课程" min-width="220">
         <template #default="{ row }">

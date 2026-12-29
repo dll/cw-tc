@@ -3,12 +3,16 @@ package course
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
 )
 
 var ErrCertConfigRequired = errors.New("platform 课上架前必填证书名与合格线")
+
+// ErrCoverReviewRequired 重新上架前，当前封面须先通过营销素材合规复核（course.cover_review 且 verdict=approved）。
+var ErrCoverReviewRequired = errors.New("重新上架前须完成封面素材合规复核")
 
 // ReviewCourse 管理员审核：submitted → approved/rejected，六维打分落 course_review + 更新课程状态。
 func ReviewCourse(ctx context.Context, db *sql.DB, in ReviewInput) error {
@@ -58,10 +62,11 @@ func PublishCourse(ctx context.Context, db *sql.DB, courseCode string, adminID i
 	var status, source string
 	var certNames, certLines sql.NullString
 	var majorID sql.NullInt64
+	var coverKey sql.NullString
 	var contentVersion int
 	if err := tx.QueryRowContext(ctx,
-		`SELECT status, source, cert_names, cert_pass_lines, major_id, content_version FROM course WHERE course_code = $1`, courseCode).
-		Scan(&status, &source, &certNames, &certLines, &majorID, &contentVersion); err != nil {
+		`SELECT status, source, cert_names, cert_pass_lines, major_id, cover_key, content_version FROM course WHERE course_code = $1`, courseCode).
+		Scan(&status, &source, &certNames, &certLines, &majorID, &coverKey, &contentVersion); err != nil {
 		if err == sql.ErrNoRows {
 			return ErrCourseNotFound
 		}
@@ -77,6 +82,17 @@ func PublishCourse(ctx context.Context, db *sql.DB, courseCode string, adminID i
 	// platform 课上架前必填（上游课已有冻结值）
 	if source == "platform" && (!certNames.Valid || certNames.String == "" || !certLines.Valid || certLines.String == "") {
 		return ErrCertConfigRequired
+	}
+	// 重新上架（unpublished → published）前，当前封面须已通过素材合规复核并留痕。
+	// 封面是营销素材：图片文件存在不代表已审核；首发无封面不受影响，首发有封面按 PM §5「封面不是上架前置」放行。
+	if status == "unpublished" && coverKey.Valid && coverKey.String != "" {
+		ok, err := coverReviewApproved(ctx, tx, courseCode, coverKey.String)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return ErrCoverReviewRequired
+		}
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
 	if _, err := tx.ExecContext(ctx,
@@ -133,4 +149,34 @@ func UnpublishCourse(ctx context.Context, db *sql.DB, courseCode string, adminID
 		return err
 	}
 	return tx.Commit()
+}
+
+// coverReviewApproved 判断课程当前封面是否存在已通过的素材合规复核记录。
+// 判定口径：audit_log 中存在 action='course.cover_review'、target_id=课程码、
+// after.verdict='approved' 且 after.key 等于当前 cover_key 的记录（图片文件存在本身不视为审核通过）。
+// 在 Go 侧解析 after JSON，避免依赖 PG/SQLite 两套方言的 JSON 提取差异。
+func coverReviewApproved(ctx context.Context, tx *sql.Tx, courseCode, coverKey string) (bool, error) {
+	rows, err := tx.QueryContext(ctx,
+		`SELECT after FROM audit_log WHERE action='course.cover_review' AND target_id=$1`, courseCode)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var raw string
+		if err := rows.Scan(&raw); err != nil {
+			return false, err
+		}
+		var rec struct {
+			Verdict string  `json:"verdict"`
+			Key     *string `json:"key"`
+		}
+		if err := json.Unmarshal([]byte(raw), &rec); err != nil {
+			continue // 历史记录格式不符则跳过，不阻断。
+		}
+		if rec.Verdict == "approved" && rec.Key != nil && *rec.Key == coverKey {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
 }
