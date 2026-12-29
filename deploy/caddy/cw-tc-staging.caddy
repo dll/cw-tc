@@ -1,0 +1,53 @@
+# CW-TC 生产站点 Caddy 片段（单一事实源：/etc/caddy/conf.d/cw-tc-staging.caddy）
+#
+# 2026-12-29 修正的坑（本次改动的原因，别再踩）：
+#   1) 静态目录必须与 deploy/deploy-server.sh 的落盘路径一致：
+#      脚本写 /var/www/cw-tc/{student,admin,portal}，
+#      而旧配置指向 /var/www/cw-tc-{student,admin,portal}（另一个历史目录）。
+#      两者不一致时，部署回显"学生端已更新/管理端已更新"，线上却一直是旧产物。
+#   2) Flutter 产物文件名固定（main.dart.js、flutter_bootstrap.js），默认无 Cache-Control，
+#      浏览器按启发式缓存长期沿用旧包 → 用户刷新也看不到新版。
+#      这里对学生端/管理端统一 no-cache，并配合部署脚本在入口 URL 追加 ?v=<发布SHA>。
+#
+# 部署方式（写回服务器后 reload 生效，不需要发版）：
+#   cp deploy/caddy/cw-tc-staging.caddy /etc/caddy/conf.d/cw-tc-staging.caddy
+#   caddy validate --config /etc/caddy/Caddyfile && systemctl reload caddy
+
+cw-tc.ccit-agent.cn, www.cw-tc.ccit-agent.cn, staging.cw-tc.ccit-agent.cn {
+	header X-Robots-Tag "noindex, nofollow"
+	redir /student /student/ 308
+	redir /admin /admin/ 308
+	redir /about /about/ 308
+	redir /teacher /teacher/ 308
+	redir /help /help/ 308
+	redir /contact /contact/ 308
+	redir /privacy /privacy/ 308
+	redir /terms /terms/ 308
+	redir /sitemap /sitemap/ 308
+
+	handle /student/* {
+		uri strip_prefix /student
+		root * /var/www/cw-tc/student
+		header Cache-Control "no-cache"
+		try_files {path} /index.html
+		file_server
+	}
+
+	handle /admin/* {
+		uri strip_prefix /admin
+		root * /var/www/cw-tc/admin
+		header Cache-Control "no-cache"
+		try_files {path} /index.html
+		file_server
+	}
+
+	handle /api/* {
+		reverse_proxy 127.0.0.1:8071
+	}
+
+	handle {
+		root * /var/www/cw-tc/portal
+		try_files {path} {path}/index.html /index.html
+		file_server
+	}
+}
